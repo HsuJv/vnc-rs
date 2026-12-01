@@ -98,6 +98,7 @@ impl VncInner {
         shared: bool,
         mut pixel_format: Option<PixelFormat>,
         encodings: Vec<VncEncoding>,
+        notify_update_end: bool,
     ) -> Result<Self, VncError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -160,6 +161,7 @@ impl VncInner {
                 &output_func,
                 &mut decoding_stop_rx,
                 &encodings,
+                notify_update_end,
                 &decoder_screen,
                 &decoder_desktop,
             )
@@ -303,11 +305,13 @@ impl VncClient {
         shared: bool,
         pixel_format: Option<PixelFormat>,
         encodings: Vec<VncEncoding>,
+        notify_update_end: bool,
     ) -> Result<Self, VncError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let inner = VncInner::new(stream, shared, pixel_format, encodings).await?;
+        let inner =
+            VncInner::new(stream, shared, pixel_format, encodings, notify_update_end).await?;
         Ok(Self {
             server_name: Arc::from(inner.name.as_str()),
             desktop: Arc::clone(&inner.desktop),
@@ -459,12 +463,14 @@ where
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn asycn_vnc_read_loop<S, F, Fut>(
     stream: &mut S,
     pf: &PixelFormat,
     output_func: &F,
     stop_ch: &mut oneshot::Receiver<()>,
     encodings: &[VncEncoding],
+    notify_update_end: bool,
     screen: &AtomicU32,
     desktop: &DesktopState,
 ) -> Result<(), VncError>
@@ -476,7 +482,15 @@ where
     tokio::select! {
         biased;
         _ = stop_ch => Ok(()),
-        result = read_vnc_messages(stream, pf, output_func, encodings, screen, desktop) => result,
+        result = read_vnc_messages(
+            stream,
+            pf,
+            output_func,
+            encodings,
+            notify_update_end,
+            screen,
+            desktop,
+        ) => result,
     }
 }
 
@@ -485,6 +499,7 @@ async fn read_vnc_messages<S, F, Fut>(
     pf: &PixelFormat,
     output_func: &F,
     encodings: &[VncEncoding],
+    notify_update_end: bool,
     shared_screen: &AtomicU32,
     desktop: &DesktopState,
 ) -> Result<(), VncError>
@@ -614,6 +629,9 @@ where
                     }
                     desktop.observe(&update);
                     output_func(VncEvent::DesktopUpdate(update)).await?;
+                }
+                if notify_update_end {
+                    output_func(VncEvent::FramebufferUpdateEnd).await?;
                 }
             }
             // SetColorMapEntries,
