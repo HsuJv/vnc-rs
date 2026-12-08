@@ -17,6 +17,9 @@ pub enum VncEncoding {
     DesktopSizePseudo = -223,
     LastRectPseudo = -224,
     ExtendedDesktopSizePseudo = -308,
+    /// The server reports the state of its lock keys, so the client can tell when
+    /// its own caps lock disagrees with the remote one.
+    QemuLedStatePseudo = -261,
 }
 
 impl From<u32> for VncEncoding {
@@ -37,6 +40,7 @@ impl VncEncoding {
             -223 => Ok(Self::DesktopSizePseudo),
             -224 => Ok(Self::LastRectPseudo),
             -308 => Ok(Self::ExtendedDesktopSizePseudo),
+            -261 => Ok(Self::QemuLedStatePseudo),
             _ => Err(VncError::InvalidImageData),
         }
     }

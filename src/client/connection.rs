@@ -519,6 +519,7 @@ where
                             | VncEncoding::ExtendedDesktopSizePseudo
                             | VncEncoding::LastRectPseudo
                             | VncEncoding::CursorPseudo
+                            | VncEncoding::QemuLedStatePseudo
                     ) {
                         crate::limits::rectangle(&rect.rect, screen)?;
                     }
@@ -527,6 +528,7 @@ where
                         VncEncoding::CursorPseudo
                             | VncEncoding::ExtendedDesktopSizePseudo
                             | VncEncoding::LastRectPseudo
+                            | VncEncoding::QemuLedStatePseudo
                     ) {
                         if !updates.is_empty() {
                             return Err(VncError::InvalidImageData);
@@ -600,6 +602,16 @@ where
                             output_func(VncEvent::SetResolution(
                                 (rect.rect.width, rect.rect.height).into(),
                             ))
+                            .await?;
+                        }
+                        VncEncoding::QemuLedStatePseudo => {
+                            // One byte: scroll lock, num lock, caps lock.
+                            let state = stream.read_u8().await?;
+                            output_func(VncEvent::LedState {
+                                scroll: state & 1 != 0,
+                                num: state & 2 != 0,
+                                caps: state & 4 != 0,
+                            })
                             .await?;
                         }
                         VncEncoding::LastRectPseudo => {
