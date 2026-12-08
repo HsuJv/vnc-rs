@@ -326,3 +326,50 @@ async fn server_name_survives_close_and_clone() {
         assert_eq!(clone.server_name(), name);
     }
 }
+
+#[tokio::test]
+async fn led_state_decodes_each_lock_key() {
+    for (byte, scroll, num, caps) in [
+        (0b000u8, false, false, false),
+        (0b001, true, false, false),
+        (0b010, false, true, false),
+        (0b100, false, false, true),
+        (0b111, true, true, true),
+        // The remaining bits are reserved and must be ignored rather than
+        // mistaken for another lock key.
+        (0b1111_1100, false, false, true),
+    ] {
+        let mut bytes = rect_header(
+            Rect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
+            VncEncoding::QemuLedStatePseudo.into(),
+        );
+        bytes.push(byte);
+        let output = std::sync::Mutex::new(Vec::new());
+        let (_stop, mut stopped) = oneshot::channel();
+        let result = asycn_vnc_read_loop(
+            &mut bytes.as_slice(),
+            &PixelFormat::rgba(),
+            &|event| {
+                output.lock().unwrap().push(event);
+                async { Ok(()) }
+            },
+            &mut stopped,
+            &[VncEncoding::QemuLedStatePseudo],
+            &AtomicU32::new(pack_screen((64, 64))),
+            &DesktopState::default(),
+        )
+        .await;
+        assert!(matches!(result, Err(VncError::IoError(_))));
+        let output = output.into_inner().unwrap();
+        assert!(
+            matches!(output[0], VncEvent::LedState { scroll: s, num: n, caps: c }
+                if (s, n, c) == (scroll, num, caps)),
+            "byte {byte:#010b}: {output:?}"
+        );
+    }
+}

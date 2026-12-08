@@ -84,6 +84,14 @@ pub enum VncEvent {
     /// According to [RFC6143](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.6.4)
     ///
     Text(String),
+    /// The server's lock-key state changed
+    ///
+    /// Will be generated if [crate::VncEncoding::QemuLedStatePseudo] is set
+    ///
+    /// Worth having because a remote caps lock that disagrees with the local one
+    /// makes every keystroke come out in the wrong case
+    ///
+    LedState { scroll: bool, num: bool, caps: bool },
     /// If any unexpected error happens in the async process routines
     /// This event will propagate the error to the current context
     Error(String),
