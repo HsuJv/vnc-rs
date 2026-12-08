@@ -98,6 +98,8 @@ impl VncInner {
         shared: bool,
         mut pixel_format: Option<PixelFormat>,
         encodings: Vec<VncEncoding>,
+        quality: Option<u8>,
+        compression: Option<u8>,
     ) -> Result<Self, VncError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -125,7 +127,7 @@ impl VncInner {
         let decoder_desktop = Arc::clone(&desktop);
         let network_desktop = Arc::clone(&desktop);
         trace!("client encodings: {:?}", encodings);
-        send_client_encoding(&mut stream, encodings.clone()).await?;
+        send_client_encoding(&mut stream, &encodings, quality, compression).await?;
 
         trace!("Require the first frame");
         input_ch_tx
@@ -303,11 +305,21 @@ impl VncClient {
         shared: bool,
         pixel_format: Option<PixelFormat>,
         encodings: Vec<VncEncoding>,
+        quality: Option<u8>,
+        compression: Option<u8>,
     ) -> Result<Self, VncError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let inner = VncInner::new(stream, shared, pixel_format, encodings).await?;
+        let inner = VncInner::new(
+            stream,
+            shared,
+            pixel_format,
+            encodings,
+            quality,
+            compression,
+        )
+        .await?;
         Ok(Self {
             server_name: Arc::from(inner.name.as_str()),
             desktop: Arc::clone(&inner.desktop),
@@ -450,12 +462,24 @@ where
 
 async fn send_client_encoding<S>(
     stream: &mut S,
-    encodings: Vec<VncEncoding>,
+    encodings: &[VncEncoding],
+    quality: Option<u8>,
+    compression: Option<u8>,
 ) -> Result<(), VncError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    ClientMsg::SetEncodings(encodings).write(stream).await?;
+    // The hints are encoding numbers with no rectangle behind them, so they belong in
+    // the same list -- and it has to be one message, because a second `SetEncodings`
+    // replaces the first rather than adding to it.
+    let mut ids: Vec<i32> = encodings.iter().map(|e| *e as i32).collect();
+    if let Some(level) = quality {
+        ids.push(crate::hint::quality(level));
+    }
+    if let Some(level) = compression {
+        ids.push(crate::hint::compression(level));
+    }
+    ClientMsg::SetEncodings(ids).write(stream).await?;
     Ok(())
 }
 

@@ -326,3 +326,38 @@ async fn server_name_survives_close_and_clone() {
         assert_eq!(clone.server_name(), name);
     }
 }
+
+#[tokio::test]
+async fn hints_go_out_in_the_one_set_encodings_message() {
+    // Quality and compression are encoding numbers with no rectangle behind them,
+    // and they have to share the one SetEncodings message: a second would replace
+    // the first rather than adding to it.
+    let (mut client, mut server) = duplex(256);
+    send_client_encoding(
+        &mut client,
+        &[VncEncoding::Tight, VncEncoding::Raw],
+        Some(9),
+        Some(2),
+    )
+    .await
+    .unwrap();
+    drop(client);
+    let mut bytes = Vec::new();
+    server.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes[..4], [2, 0, 0, 4]);
+    let ids: Vec<i32> = bytes[4..]
+        .chunks_exact(4)
+        .map(|c| i32::from_be_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(ids, vec![7, 0, -23, -254]);
+
+    // And with neither set, the message is exactly what it was.
+    let (mut client, mut server) = duplex(256);
+    send_client_encoding(&mut client, &[VncEncoding::Raw], None, None)
+        .await
+        .unwrap();
+    drop(client);
+    let mut bytes = Vec::new();
+    server.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes, [2, 0, 0, 1, 0, 0, 0, 0]);
+}

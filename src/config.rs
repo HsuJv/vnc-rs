@@ -48,6 +48,49 @@ impl From<VncEncoding> for u32 {
     }
 }
 
+/// Encoding numbers for the quality and compression hints
+///
+/// These are ranges rather than single values, and carry no rectangles: the number
+/// itself is the message. Not sending a quality level matters -- the protocol says
+/// Tight does not use JPEG unless one is given, which is the only way to ask a
+/// server for a lossless picture
+///
+pub mod hint {
+    /// -32 is the lowest quality, -23 the highest
+    pub const QUALITY_BASE: i32 = -32;
+    /// -256 is the least compression, -247 the most
+    pub const COMPRESSION_BASE: i32 = -256;
+
+    /// The encoding number for a JPEG quality level, 0 (lowest) to 9 (highest)
+    pub fn quality(level: u8) -> i32 {
+        QUALITY_BASE + i32::from(level.min(9))
+    }
+
+    /// The encoding number for a compression level, 0 (least) to 9 (most)
+    pub fn compression(level: u8) -> i32 {
+        COMPRESSION_BASE + i32::from(level.min(9))
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::hint;
+
+    #[test]
+    fn quality_and_compression_map_to_the_documented_ranges() {
+        // -32 is the worst quality and -23 the best; -256 the least compression and
+        // -247 the most. Getting these backwards would quietly ask for the opposite
+        // of what the caller wanted.
+        assert_eq!(hint::quality(0), -32);
+        assert_eq!(hint::quality(9), -23);
+        assert_eq!(hint::compression(0), -256);
+        assert_eq!(hint::compression(9), -247);
+        // Out of range is clamped rather than wrapping into another encoding's number.
+        assert_eq!(hint::quality(200), -23);
+        assert_eq!(hint::compression(200), -247);
+    }
+}
+
 /// All supported vnc versions
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Eq)]
