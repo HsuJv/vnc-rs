@@ -439,8 +439,22 @@ impl Decoder {
                 &d,
             );
             data = initialized_vec(uncompressed_size);
-            reader.read_exact(&mut data)?;
-            self.zlibs[stream as usize] = Some(reader.into_inner()?);
+            let read = reader.read_exact(&mut data).map_err(VncError::from);
+            // Put the stream back whatever happened. A rectangle that fails to
+            // inflate says nothing about the next one on the same stream, and a slot
+            // left empty fails every later rectangle in the session for no reason of
+            // its own.
+            match reader.into_inner() {
+                Ok(decompressor) => {
+                    self.zlibs[stream as usize] = Some(decompressor);
+                    read?;
+                }
+                Err(err) => {
+                    self.zlibs[stream as usize] = Some(flate2::Decompress::new(true));
+                    read?;
+                    return Err(err.into());
+                }
+            }
         };
         Ok(data)
     }
