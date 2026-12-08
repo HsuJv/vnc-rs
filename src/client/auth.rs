@@ -258,3 +258,176 @@ mod negotiation_tests {
         }
     }
 }
+
+/// The security handshake by exact bytes, and the DES key.
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+
+    // ------------------------------------------------------- the security type
+
+    #[test]
+    fn every_documented_security_type_maps_to_itself() {
+        for (byte, expected) in [
+            (0u8, SecurityType::Invalid),
+            (1, SecurityType::None),
+            (2, SecurityType::VncAuth),
+            (5, SecurityType::RA2),
+            (6, SecurityType::RA2ne),
+            (16, SecurityType::Tight),
+            (17, SecurityType::Ultra),
+            (18, SecurityType::Tls),
+            (19, SecurityType::VeNCrypt),
+            (20, SecurityType::GtkVncSasl),
+            (21, SecurityType::Md5Hash),
+            (22, SecurityType::ColinDeanXvp),
+            (30, SecurityType::AppleArd),
+        ] {
+            assert_eq!(SecurityType::try_from(byte).unwrap(), expected);
+            assert_eq!(u8::from(expected), byte, "the round trip has to hold");
+        }
+    }
+
+    #[test]
+    fn an_undocumented_security_type_is_refused_rather_than_reinterpreted() {
+        // The byte comes off the wire, and an enum built from it has to be one of the
+        // variants or an error -- never a reinterpretation.
+        for byte in [3u8, 4, 7, 15, 23, 200, 255] {
+            match SecurityType::try_from(byte) {
+                Err(VncError::InvalidSecurityTyep(n)) => assert_eq!(n, byte),
+                other => panic!("{byte} gave {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_modern_server_offers_a_list() {
+        // 3.7 and later send a count and then that many bytes.
+        let bytes = [3u8, 1, 2, 19];
+        let types = SecurityType::read(&mut &bytes[..], &VncVersion::RFB38)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            types,
+            vec![
+                SecurityType::None,
+                SecurityType::VncAuth,
+                SecurityType::VeNCrypt
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_list_carries_the_reason_the_server_refused() {
+        // A count of zero means the connection failed, and a length-prefixed string
+        // saying why follows. Reporting that verbatim is the only way the user learns
+        // what a server objected to.
+        let mut bytes = vec![0u8];
+        bytes.extend_from_slice(&16u32.to_be_bytes());
+        bytes.extend_from_slice(b"too many clients");
+
+        let result = SecurityType::read(&mut &bytes[..], &VncVersion::RFB38).await;
+
+        match result {
+            Err(VncError::General(msg)) => assert_eq!(msg, "too many clients"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_33_server_sends_one_word_and_no_list() {
+        // In 3.3 the server decides alone and says so in four bytes. Reading a count
+        // byte here instead would take the first byte of the word as a length.
+        let bytes = 2u32.to_be_bytes();
+
+        let types = SecurityType::read(&mut &bytes[..], &VncVersion::RFB33)
+            .await
+            .unwrap();
+
+        assert_eq!(types, vec![SecurityType::VncAuth]);
+    }
+
+    #[tokio::test]
+    async fn a_33_server_refusing_the_connection_carries_a_reason() {
+        // Security type 0 in 3.3 means failure, followed by the same length-prefixed
+        // string as the modern path.
+        let mut bytes = 0u32.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&9u32.to_be_bytes());
+        bytes.extend_from_slice(b"no access");
+
+        let result = SecurityType::read(&mut &bytes[..], &VncVersion::RFB33).await;
+
+        match result {
+            Err(VncError::General(msg)) => assert_eq!(msg, "no access"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // ------------------------------------------------------- the DES challenge
+
+    /// The key VNC auth derives from a password: each byte's bits in reverse order.
+    fn reversed(byte: u8) -> u8 {
+        let mut out = 0;
+        for j in 0..8 {
+            out |= ((byte >> j) & 1) << (7 - j);
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn the_password_becomes_a_bit_reversed_key() {
+        // VNC auth reverses the bits of every byte before using the password as a DES
+        // key. It is not a hash and not an accident of endianness: get it wrong and
+        // every password is silently rejected by every server.
+        let challenge = [7u8; 16];
+        let helper = AuthHelper::read(&mut &challenge[..], "ab").await.unwrap();
+
+        assert_eq!(helper.challenge, challenge);
+        assert_eq!(helper.key[0], reversed(b'a'));
+        assert_eq!(helper.key[1], reversed(b'b'));
+        assert_eq!(&helper.key[2..], &[0; 6], "short passwords are zero padded");
+    }
+
+    #[tokio::test]
+    async fn only_the_first_eight_characters_of_a_password_are_used() {
+        // The key is eight bytes and the protocol offers no way around it, so a longer
+        // password is truncated rather than folded in. Worth pinning: a user whose
+        // password differs only past the eighth character would otherwise be baffled.
+        let challenge = [0u8; 16];
+        let short = AuthHelper::read(&mut &challenge[..], "12345678")
+            .await
+            .unwrap();
+        let long = AuthHelper::read(&mut &challenge[..], "12345678ignored")
+            .await
+            .unwrap();
+
+        assert_eq!(short.key, long.key);
+    }
+
+    #[tokio::test]
+    async fn the_response_is_sixteen_bytes_and_depends_on_the_password() {
+        // Two DES blocks, one per half of the challenge. The same challenge under a
+        // different password has to give a different answer, which is the whole point.
+        let challenge = [0x5au8; 16];
+
+        let mut first = Vec::new();
+        AuthHelper::read(&mut &challenge[..], "secret")
+            .await
+            .unwrap()
+            .write(&mut first)
+            .await
+            .unwrap();
+
+        let mut second = Vec::new();
+        AuthHelper::read(&mut &challenge[..], "secres")
+            .await
+            .unwrap()
+            .write(&mut second)
+            .await
+            .unwrap();
+
+        assert_eq!(first.len(), 16, "the response is the challenge, encrypted");
+        assert_ne!(first, second, "a different password gave the same response");
+    }
+}
