@@ -326,3 +326,75 @@ async fn server_name_survives_close_and_clone() {
         assert_eq!(clone.server_name(), name);
     }
 }
+
+async fn events_from(
+    bytes: &[u8],
+    encodings: &[VncEncoding],
+) -> (Result<(), VncError>, Vec<VncEvent>) {
+    let output = std::sync::Mutex::new(Vec::new());
+    let (_stop, mut stopped) = oneshot::channel();
+    let result = asycn_vnc_read_loop(
+        &mut &bytes[..],
+        &PixelFormat::rgba(),
+        &|event| {
+            output.lock().unwrap().push(event);
+            async { Ok(()) }
+        },
+        &mut stopped,
+        encodings,
+        &AtomicU32::new(pack_screen((64, 64))),
+        &DesktopState::default(),
+    )
+    .await;
+    (result, output.into_inner().unwrap())
+}
+
+#[tokio::test]
+async fn fences_and_end_of_continuous_updates_become_events() {
+    let mut bytes = vec![150];
+    bytes.extend([248, 0, 0, 0]);
+    bytes.extend(0x8000_0001u32.to_be_bytes());
+    bytes.push(4);
+    bytes.extend(b"ping");
+    let (result, events) = events_from(
+        &bytes,
+        &[
+            VncEncoding::FencePseudo,
+            VncEncoding::ContinuousUpdatesPseudo,
+        ],
+    )
+    .await;
+    assert!(matches!(result, Err(VncError::IoError(_))));
+    assert!(
+        matches!(events[0], VncEvent::EndOfContinuousUpdates),
+        "{events:?}"
+    );
+    assert!(
+        matches!(&events[1], VncEvent::Fence { flags, payload } if *flags == 0x8000_0001 && payload == b"ping"),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_negotiation_only_encoding_sent_as_a_rectangle_is_refused() {
+    // Fence and ContinuousUpdates are answered with messages. As a rectangle they
+    // have no length, so guessing would lose the stream.
+    for encoding in [
+        VncEncoding::FencePseudo,
+        VncEncoding::ContinuousUpdatesPseudo,
+    ] {
+        let bytes = rect_header(
+            Rect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
+            encoding.into(),
+        );
+        let (result, events) = events_from(&bytes, &[encoding]).await;
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("as a rectangle"), "{message}");
+        assert!(events.is_empty());
+    }
+}
