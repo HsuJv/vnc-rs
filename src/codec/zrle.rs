@@ -114,6 +114,51 @@ impl Decoder {
             } else {
                 (bpp, false)
             };
+
+        // The tiles are decoded out of line so that the stream can be put back
+        // whatever happens in there. With the loop in this function every `?` in it
+        // returned past the restore at the bottom, which left the decompressor taken
+        // for good: after one malformed rectangle every later one in the session
+        // failed. A palette index off the end or a subencoding that does not exist is
+        // a single byte the server chooses, so that was reachable from the network.
+        let tiles = Self::decode_tiles(
+            rect,
+            &mut reader,
+            output_func,
+            bpp,
+            compressed_bpp,
+            alpha_at_first,
+        )
+        .await;
+
+        // Restore the stream before propagating anything, so a failed rectangle
+        // does not poison the decoder for the next one.
+        match reader.into_inner() {
+            Ok(decompressor) => self.decompressor = Some(decompressor),
+            Err(err) => {
+                self.decompressor = Some(flate2::Decompress::new(true));
+                // Why the tile failed is more use than "leftover zlib byte data",
+                // which is only a consequence of having stopped early.
+                tiles?;
+                return Err(err.into());
+            }
+        }
+
+        tiles
+    }
+
+    async fn decode_tiles<F, Fut>(
+        rect: &Rect,
+        reader: &mut ZlibReader<'_>,
+        output_func: &F,
+        bpp: usize,
+        compressed_bpp: usize,
+        alpha_at_first: bool,
+    ) -> Result<(), VncError>
+    where
+        F: Fn(VncEvent) -> Fut,
+        Fut: Future<Output = Result<(), VncError>>,
+    {
         let mut palette = Vec::with_capacity(128 * bpp);
 
         let mut y = 0;
@@ -138,13 +183,7 @@ impl Decoder {
                 palette.clear();
 
                 for _ in 0..palette_size {
-                    copy_true_color(
-                        &mut reader,
-                        &mut palette,
-                        alpha_at_first,
-                        compressed_bpp,
-                        bpp,
-                    )?
+                    copy_true_color(reader, &mut palette, alpha_at_first, compressed_bpp, bpp)?
                 }
 
                 let mut pixels = Vec::with_capacity(pixel_count * bpp);
@@ -153,7 +192,7 @@ impl Decoder {
                         // True Color pixels
                         for _ in 0..pixel_count {
                             copy_true_color(
-                                &mut reader,
+                                reader,
                                 &mut pixels,
                                 alpha_at_first,
                                 compressed_bpp,
@@ -202,13 +241,13 @@ impl Decoder {
                         while count < pixel_count {
                             pixel.clear();
                             copy_true_color(
-                                &mut reader,
+                                reader,
                                 &mut pixel,
                                 alpha_at_first,
                                 compressed_bpp,
                                 bpp,
                             )?;
-                            let run_length = read_run_length(&mut reader, pixel_count - count)?;
+                            let run_length = read_run_length(reader, pixel_count - count)?;
                             for _ in 0..run_length {
                                 pixels.extend(&pixel)
                             }
@@ -223,7 +262,7 @@ impl Decoder {
                             let longer_than_one = control & 0x80 > 0;
                             let index = control & 0x7f;
                             let run_length = if longer_than_one {
-                                read_run_length(&mut reader, pixel_count - count)?
+                                read_run_length(reader, pixel_count - count)?
                             } else {
                                 1
                             };
@@ -252,8 +291,6 @@ impl Decoder {
             }
             y += height;
         }
-
-        self.decompressor = Some(reader.into_inner()?);
 
         Ok(())
     }

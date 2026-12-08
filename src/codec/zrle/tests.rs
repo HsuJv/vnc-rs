@@ -87,3 +87,52 @@ async fn valid_modes_and_persistent_compression_preserve_pixels() {
         assert_eq!(pixels, expected);
     }
 }
+
+#[tokio::test]
+async fn a_failed_rectangle_hands_the_zlib_stream_back() {
+    // A rectangle can fail part-way through its tiles for reasons that say nothing
+    // about the stream, such as a palette index off the end. The decompressor has
+    // to go back in its slot regardless, or every later rectangle in the session
+    // fails with InvalidImageData.
+    let mut compressor = flate2::Compress::new(flate2::Compression::fast(), true);
+    let mut decoder = Decoder::new();
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 1,
+    };
+    // Palette RLE: two entries, then index 5.
+    let bad = compress(&mut compressor, &[130, 1, 2, 3, 4, 5, 6, 5]);
+    let result = decoder
+        .decode(
+            &PixelFormat::rgba(),
+            &rect,
+            &mut bad.as_slice(),
+            &|_| async { Ok(()) },
+        )
+        .await;
+    assert!(
+        matches!(result, Err(VncError::InvalidImageData)),
+        "{result:?}"
+    );
+
+    // A solid tile, continuing the same compressed stream.
+    let good = compress(&mut compressor, &[1, 1, 2, 3]);
+    let output = Mutex::new(Vec::new());
+    decoder
+        .decode(
+            &PixelFormat::rgba(),
+            &rect,
+            &mut good.as_slice(),
+            &|event| {
+                output.lock().unwrap().push(event);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .expect("the failed rectangle poisoned the decoder");
+    assert!(
+        matches!(&output.into_inner().unwrap()[0], VncEvent::RawImage(_, pixels) if pixels == &[1, 2, 3, 255, 1, 2, 3, 255])
+    );
+}

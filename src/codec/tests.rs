@@ -128,3 +128,52 @@ async fn tight_rejects_component_widths_its_filters_cannot_decode() {
         .await;
     assert!(matches!(result, Err(VncError::WrongPixelFormat)));
 }
+
+#[tokio::test]
+async fn tight_hands_the_zlib_stream_back_after_a_failed_rectangle() {
+    // A 2x2 copy-filter rectangle is twelve bytes, so it goes through zlib. The
+    // first payload is not a zlib stream; the second resets stream 0 and must
+    // decode on the same decoder.
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 2,
+    };
+    let mut decoder = TightDecoder::new();
+    let bad = [0x00, 4, 0, 0, 0, 0];
+    let result = decoder
+        .decode(&PixelFormat::rgba(), &rect, &mut &bad[..], &|_| async {
+            Ok(())
+        })
+        .await;
+    assert!(result.is_err(), "corrupt zlib data should fail");
+
+    let rgb: Vec<u8> = (1..=12).collect();
+    let mut compressed = Vec::with_capacity(128);
+    flate2::Compress::new(flate2::Compression::fast(), true)
+        .compress_vec(&rgb, &mut compressed, flate2::FlushCompress::Sync)
+        .unwrap();
+    let mut good = vec![0x01, compressed.len() as u8];
+    good.extend(&compressed);
+    let output = Mutex::new(Vec::new());
+    decoder
+        .decode(
+            &PixelFormat::rgba(),
+            &rect,
+            &mut good.as_slice(),
+            &|event| {
+                output.lock().unwrap().push(event);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .expect("the failed rectangle poisoned the decoder");
+    let expected: Vec<u8> = rgb
+        .chunks(3)
+        .flat_map(|c| [c[0], c[1], c[2], 255])
+        .collect();
+    assert!(
+        matches!(&output.into_inner().unwrap()[0], VncEvent::RawImage(_, pixels) if pixels == &expected)
+    );
+}
