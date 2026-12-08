@@ -215,6 +215,7 @@ pub mod error;
 pub mod event;
 pub use desktop::*;
 
+pub use client::clipboard::Caps as ClipboardCaps;
 pub use client::VncClient;
 pub use client::VncConnector;
 pub use config::*;

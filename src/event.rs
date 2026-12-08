@@ -1,3 +1,4 @@
+use crate::client::clipboard::Caps as ClipboardCaps;
 use crate::PixelFormat;
 
 type ImageData = Vec<u8>;
@@ -79,11 +80,32 @@ pub enum VncEvent {
     Bell,
     /// Will be generated everytime the vncserver's clipboarded get updated
     ///
-    /// Note that only Latin-1 character set is allowed
-    ///
-    /// According to [RFC6143](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.6.4)
+    /// From a legacy `ServerCutText`, which is Latin-1 only according to
+    /// [RFC6143](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.6.4), or
+    /// from an extended clipboard `provide`, which is UTF-8
     ///
     Text(String),
+    /// What the server will accept on the extended clipboard
+    ///
+    /// A server must send this in answer to a `SetEncodings` naming
+    /// [crate::VncEncoding::ExtendedClipboardPseudo], so it arriving is how the
+    /// extension is discovered. Nothing extended may be sent before it does: the
+    /// client's own caps go out as [X11Event::ClipboardCaps] in reply, and a server
+    /// that never agreed to the extension may treat the negative length of an
+    /// extended message as a protocol error -- macOS Screen Sharing closes the
+    /// connection on one
+    ///
+    ClipboardCaps(ClipboardCaps),
+    /// The server's clipboard changed, without saying what is on it
+    ///
+    /// `text` is false when the remote clipboard went empty. Fetching the text takes
+    /// an [X11Event::ClipboardRequest], which is what makes a remote selection cost
+    /// nothing until somebody wants it
+    ///
+    ClipboardNotify { text: bool },
+    /// The server wants the clipboard announced with [X11Event::ClipboardNotify]
+    ///
+    ClipboardRequest,
     /// If any unexpected error happens in the async process routines
     /// This event will propagate the error to the current context
     Error(String),
@@ -152,4 +174,27 @@ pub enum X11Event {
     /// Only Latin-1 character set is allowed
     ///
     CopyText(String),
+    /// Tell the server what we accept on the extended clipboard: text, and nothing
+    /// unasked
+    ///
+    /// The reply to [VncEvent::ClipboardCaps], and the first extended message that
+    /// may be sent
+    ///
+    ClipboardCaps,
+    /// Ask the server for the clipboard it announced with
+    /// [VncEvent::ClipboardNotify]
+    ///
+    ClipboardRequest,
+    /// Tell the server we hold text, without sending it
+    ///
+    /// The server asks for it with [VncEvent::ClipboardRequest] if and when
+    /// something on its side pastes
+    ///
+    ClipboardNotify,
+    /// Send text to the server's clipboard over the extended clipboard, in UTF-8
+    ///
+    /// Only legal once [VncEvent::ClipboardCaps] has said the server takes a
+    /// `provide`, and unsolicited only within the size it advertised
+    ///
+    ClipboardProvide(String),
 }
