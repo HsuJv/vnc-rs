@@ -84,6 +84,15 @@ pub enum VncEvent {
     /// According to [RFC6143](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.6.4)
     ///
     Text(String),
+    /// Every rectangle of a FramebufferUpdate has been delivered
+    ///
+    /// Lets a client pace its requests instead of sending them on a timer:
+    /// ask for the next update when this arrives, and never have more than
+    /// one outstanding
+    ///
+    /// Only generated if [crate::VncConnector::notify_update_end] is set
+    ///
+    FramebufferUpdateEnd,
     /// If any unexpected error happens in the async process routines
     /// This event will propagate the error to the current context
     Error(String),

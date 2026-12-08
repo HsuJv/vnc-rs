@@ -92,6 +92,7 @@ async fn invalid_rectangles_and_lengths_are_rejected_before_payload_reads() {
                     VncEncoding::Zrle,
                     VncEncoding::DesktopSizePseudo,
                 ],
+                false,
                 &AtomicU32::new(pack_screen((64, 64))),
                 &DesktopState::default(),
             ),
@@ -134,6 +135,7 @@ async fn raw_is_implicit_and_resize_changes_decoder_bounds() {
         },
         &mut stopped,
         &[VncEncoding::DesktopSizePseudo],
+        false,
         &AtomicU32::new(pack_screen((64, 64))),
         &DesktopState::default(),
     )
@@ -146,6 +148,69 @@ async fn raw_is_implicit_and_resize_changes_decoder_bounds() {
     assert!(
         matches!(&output[1], VncEvent::RawImage(rect, bytes) if (rect.x, rect.y) == (127, 95) && bytes == &[1, 2, 3, 255])
     );
+}
+
+async fn update_end_events(bytes: &[u8], notify_update_end: bool) -> Vec<VncEvent> {
+    let output = std::sync::Mutex::new(Vec::new());
+    let (_stop, mut stopped) = oneshot::channel();
+    let result = asycn_vnc_read_loop(
+        &mut &bytes[..],
+        &PixelFormat::rgba(),
+        &|event| {
+            output.lock().unwrap().push(event);
+            async { Ok(()) }
+        },
+        &mut stopped,
+        &[VncEncoding::LastRectPseudo],
+        notify_update_end,
+        &AtomicU32::new(pack_screen((64, 64))),
+        &DesktopState::default(),
+    )
+    .await;
+    assert!(matches!(result, Err(VncError::IoError(_))));
+    output.into_inner().unwrap()
+}
+
+#[tokio::test]
+async fn update_end_follows_every_update_only_when_requested() {
+    let pixel = Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    // One update with a declared count, then one terminated by LastRect after
+    // announcing more rectangles than it sends.
+    let mut bytes = rect_header(pixel, 0);
+    bytes.extend([1, 2, 3, 255]);
+    let mut open_ended = rect_header(pixel, 0);
+    open_ended[2..4].copy_from_slice(&u16::MAX.to_be_bytes());
+    bytes.extend(open_ended);
+    bytes.extend([4, 5, 6, 255]);
+    bytes.extend(
+        &rect_header(
+            Rect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
+            VncEncoding::LastRectPseudo.into(),
+        )[4..],
+    );
+
+    let events = update_end_events(&bytes, true).await;
+    assert_eq!(events.len(), 4, "{events:?}");
+    assert!(matches!(&events[0], VncEvent::RawImage(_, bytes) if bytes == &[1, 2, 3, 255]));
+    assert!(matches!(events[1], VncEvent::FramebufferUpdateEnd));
+    assert!(matches!(&events[2], VncEvent::RawImage(_, bytes) if bytes == &[4, 5, 6, 255]));
+    assert!(matches!(events[3], VncEvent::FramebufferUpdateEnd));
+
+    let events = update_end_events(&bytes, false).await;
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(events
+        .iter()
+        .all(|event| matches!(event, VncEvent::RawImage(..))));
 }
 
 #[tokio::test]
@@ -177,6 +242,7 @@ async fn shutdown_interrupts_a_full_event_queue() {
         &deliver,
         &mut stopped,
         &[],
+        false,
         &screen,
         &desktop,
     );

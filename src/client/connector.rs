@@ -97,6 +97,7 @@ where
                                     connector.allow_shared,
                                     connector.pixel_format,
                                     connector.encodings,
+                                    connector.notify_update_end,
                                 )
                                 .await?,
                             ));
@@ -203,6 +204,7 @@ where
                             connector.allow_shared,
                             connector.pixel_format,
                             connector.encodings,
+                            connector.notify_update_end,
                         )
                         .await?,
                     ))
@@ -234,6 +236,7 @@ where
     allow_shared: bool,
     pixel_format: Option<PixelFormat>,
     encodings: Vec<VncEncoding>,
+    notify_update_end: bool,
 }
 
 impl<S, F> VncConnector<S, F>
@@ -277,6 +280,7 @@ where
             rfb_version: VncVersion::RFB38,
             pixel_format: None,
             encodings: Vec::new(),
+            notify_update_end: false,
         }
     }
 
@@ -402,6 +406,17 @@ where
     ///
     pub fn add_encoding(mut self, encoding: VncEncoding) -> Self {
         self.encodings.push(encoding);
+        self
+    }
+
+    /// Generate a [crate::VncEvent::FramebufferUpdateEnd] after the last
+    ///
+    /// rectangle of every FramebufferUpdate
+    ///
+    /// Off by default, so existing event handlers see nothing new
+    ///
+    pub fn notify_update_end(mut self, notify_update_end: bool) -> Self {
+        self.notify_update_end = notify_update_end;
         self
     }
 
