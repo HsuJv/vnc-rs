@@ -1,10 +1,14 @@
-use crate::{PixelFormat, Rect, VncEncoding, VncError};
+use crate::{PixelFormat, Rect, VncError};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 #[derive(Debug)]
 pub(super) enum ClientMsg {
     SetPixelFormat(PixelFormat),
-    SetEncodings(Vec<VncEncoding>),
+    /// Encoding numbers in preference order. Numbers rather than
+    /// [crate::VncEncoding], because the quality and compression hints are numbers
+    /// with no variant behind them and they have to share this one message: a
+    /// second `SetEncodings` replaces the first rather than adding to it.
+    SetEncodings(Vec<i32>),
     FramebufferUpdateRequest(Rect, u8),
     KeyEvent(u32, bool),
     PointerEvent(u16, u16, u8),
@@ -50,7 +54,7 @@ impl ClientMsg {
                 let mut payload = vec![2, 0];
                 payload.extend_from_slice(&(encodings.len() as u16).to_be_bytes());
                 for e in encodings {
-                    payload.write_u32(e.into()).await?;
+                    payload.write_i32(e).await?;
                 }
                 writer.write_all(&payload).await?;
                 Ok(())
