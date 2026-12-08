@@ -280,13 +280,15 @@ async fn full_input_queue_does_not_hold_the_client_lock_during_close() {
     let (network_stop, network_stopped) = oneshot::channel();
     let (decoder_stop, decoder_stopped) = oneshot::channel();
     let desktop = Arc::new(DesktopState::default());
+    let screen = Arc::new(AtomicU32::new(pack_screen((1, 1))));
     let client = VncClient {
         server_name: Arc::from(""),
+        screen: Arc::clone(&screen),
         desktop: Arc::clone(&desktop),
         input_ch: input_ch.clone(),
         inner: Arc::new(Mutex::new(VncInner {
             name: String::new(),
-            screen: Arc::new(AtomicU32::new(pack_screen((1, 1)))),
+            screen,
             desktop,
             input_ch,
             output_ch,
@@ -324,5 +326,72 @@ async fn server_name_survives_close_and_clone() {
         let clone = client.clone();
         client.close().await.unwrap();
         assert_eq!(clone.server_name(), name);
+    }
+}
+
+#[tokio::test]
+async fn resolution_follows_server_init_and_resizes() {
+    let (stream, mut server) = duplex(4096);
+    let task = tokio::spawn(async move {
+        super::resize_tests::handshake(&mut server, (80, 60)).await;
+        server
+            .write_all(&rect_header(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 160,
+                    height: 100,
+                },
+                VncEncoding::DesktopSizePseudo.into(),
+            ))
+            .await
+            .unwrap();
+        let mut byte = [0];
+        let _ = server.read(&mut byte).await;
+    });
+    let client = super::resize_tests::extended(stream).await;
+    assert_eq!(client.resolution(), (80, 60));
+    assert!(matches!(
+        super::resize_tests::event(&client).await,
+        VncEvent::SetResolution(_)
+    ));
+    assert!(matches!(
+        super::resize_tests::event(&client).await,
+        VncEvent::SetResolution(_)
+    ));
+    assert_eq!(client.resolution(), (160, 100));
+    client.close().await.unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unknown_or_unrequested_encoding_is_named_in_the_error() {
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    for (encoding, negotiated, expected) in [
+        (12345u32, VncEncoding::Raw, "encoding 12345"),
+        (
+            VncEncoding::Zrle.into(),
+            VncEncoding::Raw,
+            "never requested",
+        ),
+    ] {
+        let (_stop, mut stopped) = oneshot::channel();
+        let result = asycn_vnc_read_loop(
+            &mut rect_header(rect, encoding).as_slice(),
+            &PixelFormat::rgba(),
+            &|_| async { Ok(()) },
+            &mut stopped,
+            &[negotiated],
+            &AtomicU32::new(pack_screen((64, 64))),
+            &DesktopState::default(),
+        )
+        .await;
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains(expected), "{message}");
     }
 }

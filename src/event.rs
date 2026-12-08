@@ -3,7 +3,7 @@ use crate::PixelFormat;
 type ImageData = Vec<u8>;
 
 /// A rect where the image should be updated
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub x: u16,
     pub y: u16,

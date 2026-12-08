@@ -293,6 +293,7 @@ impl Drop for VncInner {
 pub struct VncClient {
     server_name: Arc<str>,
     inner: Arc<Mutex<VncInner>>,
+    screen: Arc<AtomicU32>,
     desktop: Arc<DesktopState>,
     input_ch: Sender<ClientMsg>,
 }
@@ -310,6 +311,7 @@ impl VncClient {
         let inner = VncInner::new(stream, shared, pixel_format, encodings).await?;
         Ok(Self {
             server_name: Arc::from(inner.name.as_str()),
+            screen: Arc::clone(&inner.screen),
             desktop: Arc::clone(&inner.desktop),
             input_ch: inner.input_ch.clone(),
             inner: Arc::new(Mutex::new(inner)),
@@ -320,6 +322,13 @@ impl VncClient {
     /// This is a server-supplied label, not an authenticated machine identity.
     pub fn server_name(&self) -> &str {
         &self.server_name
+    }
+
+    /// The framebuffer size as the decoder last learned it: from `ServerInit`, or
+    /// from the most recent resize the server stood behind. The same size the
+    /// refresh requests use.
+    pub fn resolution(&self) -> (u16, u16) {
+        unpack_screen(self.screen.load(Ordering::Acquire))
     }
 
     /// Last validated ExtendedDesktopSize layout; None means support is unconfirmed.
@@ -384,6 +393,7 @@ impl Clone for VncClient {
         Self {
             server_name: Arc::clone(&self.server_name),
             inner: self.inner.clone(),
+            screen: Arc::clone(&self.screen),
             desktop: Arc::clone(&self.desktop),
             input_ch: self.input_ch.clone(),
         }
@@ -510,8 +520,13 @@ where
                 let mut framebuffer_changed = false;
                 for _ in 0..rect_num {
                     let rect = ImageRect::read(stream).await?;
+                    // An encoding we never asked for cannot be skipped: without
+                    // knowing its length there is no way back to a rectangle boundary.
                     if rect.encoding != VncEncoding::Raw && !encodings.contains(&rect.encoding) {
-                        return Err(VncError::InvalidImageData);
+                        return Err(VncError::General(format!(
+                            "server used encoding {:?}, which was never requested",
+                            rect.encoding
+                        )));
                     }
                     if !matches!(
                         rect.encoding,

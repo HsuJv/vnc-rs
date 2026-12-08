@@ -37,7 +37,12 @@ impl VncEncoding {
             -223 => Ok(Self::DesktopSizePseudo),
             -224 => Ok(Self::LastRectPseudo),
             -308 => Ok(Self::ExtendedDesktopSizePseudo),
-            _ => Err(VncError::InvalidImageData),
+            // Named rather than `InvalidImageData`: there is no way to skip a
+            // rectangle in an encoding we do not know, so this ends the session and
+            // the message is all the user gets.
+            other => Err(VncError::General(format!(
+                "server used encoding {other}, which this client does not implement"
+            ))),
         }
     }
 }
