@@ -231,6 +231,10 @@ impl VncInner {
                     }
                     ClientMsg::ClientCutText(text)
                 }
+                X11Event::EnableContinuousUpdates { enable, rect } => {
+                    ClientMsg::EnableContinuousUpdates { enable, rect }
+                }
+                X11Event::Fence { flags, payload } => ClientMsg::Fence { flags, payload },
             };
             Ok(msg)
         }
@@ -519,6 +523,8 @@ where
                             | VncEncoding::ExtendedDesktopSizePseudo
                             | VncEncoding::LastRectPseudo
                             | VncEncoding::CursorPseudo
+                            | VncEncoding::FencePseudo
+                            | VncEncoding::ContinuousUpdatesPseudo
                     ) {
                         crate::limits::rectangle(&rect.rect, screen)?;
                     }
@@ -527,6 +533,8 @@ where
                         VncEncoding::CursorPseudo
                             | VncEncoding::ExtendedDesktopSizePseudo
                             | VncEncoding::LastRectPseudo
+                            | VncEncoding::FencePseudo
+                            | VncEncoding::ContinuousUpdatesPseudo
                     ) {
                         if !updates.is_empty() {
                             return Err(VncError::InvalidImageData);
@@ -602,6 +610,15 @@ where
                             ))
                             .await?;
                         }
+                        // Both are negotiated through SetEncodings and answered with
+                        // messages, never with rectangles. A server sending one here is
+                        // out of contract, and guessing at a length would lose the stream.
+                        VncEncoding::FencePseudo | VncEncoding::ContinuousUpdatesPseudo => {
+                            return Err(VncError::General(format!(
+                                "server sent {:?} as a rectangle",
+                                rect.encoding
+                            )));
+                        }
                         VncEncoding::LastRectPseudo => {
                             break;
                         }
@@ -622,6 +639,12 @@ where
             }
             ServerMsg::ServerCutText(text) => {
                 output_func(VncEvent::Text(text)).await?;
+            }
+            ServerMsg::EndOfContinuousUpdates => {
+                output_func(VncEvent::EndOfContinuousUpdates).await?;
+            }
+            ServerMsg::ServerFence { flags, payload } => {
+                output_func(VncEvent::Fence { flags, payload }).await?;
             }
         }
     }

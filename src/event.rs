@@ -84,9 +84,40 @@ pub enum VncEvent {
     /// According to [RFC6143](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.6.4)
     ///
     Text(String),
+    /// The server is no longer pushing updates unasked
+    ///
+    /// Also how support is discovered: a server sends this the first time it sees
+    /// [crate::VncEncoding::ContinuousUpdatesPseudo] in `SetEncodings`, and only
+    /// after it may the client send [X11Event::EnableContinuousUpdates]
+    ///
+    EndOfContinuousUpdates,
+    /// A synchronisation point from the server
+    ///
+    /// Will be generated if [crate::VncEncoding::FencePseudo] is set. A fence with
+    /// [fence::REQUEST] in its flags wants an answer: an [X11Event::Fence] carrying
+    /// the same payload and the flags the client honoured, with the request bit
+    /// cleared
+    ///
+    Fence { flags: u32, payload: Vec<u8> },
     /// If any unexpected error happens in the async process routines
     /// This event will propagate the error to the current context
     Error(String),
+}
+
+/// Fence flag bits, from the RFB `ClientFence` definition
+///
+pub mod fence {
+    /// Every message before the fence has finished and taken effect before the
+    /// response is sent
+    pub const BLOCK_BEFORE: u32 = 1 << 0;
+    /// No message after the fence starts before the response is sent
+    pub const BLOCK_AFTER: u32 = 1 << 1;
+    /// The message after the fence executes atomically with respect to the response:
+    /// nothing before the response reflects it, everything after does. Meant for
+    /// stream-altering messages such as `SetPixelFormat`
+    pub const SYNC_NEXT: u32 = 1 << 2;
+    /// Set on a fence that wants an answer, and cleared on the answer
+    pub const REQUEST: u32 = 1 << 31;
 }
 
 /// X11 keyboard event to notify the server
@@ -152,4 +183,16 @@ pub enum X11Event {
     /// Only Latin-1 character set is allowed
     ///
     CopyText(String),
+    /// Ask the server to start or stop pushing updates without being asked
+    ///
+    /// Only legal once the server has sent [VncEvent::EndOfContinuousUpdates],
+    /// which is its way of saying the extension exists. The server pushes updates
+    /// for `rect` and nothing else, so this has to be sent again after a resize
+    ///
+    EnableContinuousUpdates { enable: bool, rect: Rect },
+    /// Answer a [VncEvent::Fence], or start a synchronisation of our own
+    ///
+    /// The payload is at most 64 bytes and is clipped to that
+    ///
+    Fence { flags: u32, payload: Vec<u8> },
 }

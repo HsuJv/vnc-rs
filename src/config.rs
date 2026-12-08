@@ -17,6 +17,12 @@ pub enum VncEncoding {
     DesktopSizePseudo = -223,
     LastRectPseudo = -224,
     ExtendedDesktopSizePseudo = -308,
+    /// The client understands `ServerFence` and will answer it. Requesting this is
+    /// how a client discovers the extension: the server sends a fence in reply.
+    FencePseudo = -312,
+    /// The client wants updates pushed rather than requested. Requesting this is how
+    /// support is discovered: the server answers with `EndOfContinuousUpdates`.
+    ContinuousUpdatesPseudo = -313,
 }
 
 impl From<u32> for VncEncoding {
@@ -37,6 +43,8 @@ impl VncEncoding {
             -223 => Ok(Self::DesktopSizePseudo),
             -224 => Ok(Self::LastRectPseudo),
             -308 => Ok(Self::ExtendedDesktopSizePseudo),
+            -312 => Ok(Self::FencePseudo),
+            -313 => Ok(Self::ContinuousUpdatesPseudo),
             _ => Err(VncError::InvalidImageData),
         }
     }
