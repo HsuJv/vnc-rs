@@ -30,6 +30,7 @@ use tokio::spawn;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_futures::spawn_local as spawn;
 
+use super::clipboard;
 use super::messages::{ClientMsg, ServerMsg};
 use super::resize::DesktopState;
 
@@ -230,6 +231,15 @@ impl VncInner {
                         return Err(VncError::InvalidImageData);
                     }
                     ClientMsg::ClientCutText(text)
+                }
+                X11Event::ClipboardCaps => ClientMsg::ExtendedCutText(clipboard::caps()),
+                X11Event::ClipboardRequest => ClientMsg::ExtendedCutText(clipboard::request()),
+                X11Event::ClipboardNotify => ClientMsg::ExtendedCutText(clipboard::notify()),
+                X11Event::ClipboardProvide(text) => {
+                    if text.len() > crate::limits::MAX_TEXT {
+                        return Err(VncError::InvalidImageData);
+                    }
+                    ClientMsg::ExtendedCutText(clipboard::provide(&text))
                 }
             };
             Ok(msg)
@@ -519,6 +529,7 @@ where
                             | VncEncoding::ExtendedDesktopSizePseudo
                             | VncEncoding::LastRectPseudo
                             | VncEncoding::CursorPseudo
+                            | VncEncoding::ExtendedClipboardPseudo
                     ) {
                         crate::limits::rectangle(&rect.rect, screen)?;
                     }
@@ -527,6 +538,7 @@ where
                         VncEncoding::CursorPseudo
                             | VncEncoding::ExtendedDesktopSizePseudo
                             | VncEncoding::LastRectPseudo
+                            | VncEncoding::ExtendedClipboardPseudo
                     ) {
                         if !updates.is_empty() {
                             return Err(VncError::InvalidImageData);
@@ -602,6 +614,14 @@ where
                             ))
                             .await?;
                         }
+                        // Negotiated through SetEncodings and answered with a message,
+                        // never with a rectangle. A server sending one here is out of
+                        // contract, and guessing at a length would lose the stream.
+                        VncEncoding::ExtendedClipboardPseudo => {
+                            return Err(VncError::General(
+                                "server sent ExtendedClipboard as a rectangle".into(),
+                            ));
+                        }
                         VncEncoding::LastRectPseudo => {
                             break;
                         }
@@ -623,6 +643,25 @@ where
             ServerMsg::ServerCutText(text) => {
                 output_func(VncEvent::Text(text)).await?;
             }
+            ServerMsg::ExtendedClipboard(msg) => match msg {
+                clipboard::Message::Caps(caps) => {
+                    debug!("server extended clipboard: {caps:?}");
+                    output_func(VncEvent::ClipboardCaps(caps)).await?;
+                }
+                clipboard::Message::Notify { text } => {
+                    output_func(VncEvent::ClipboardNotify { text }).await?;
+                }
+                clipboard::Message::Request => {
+                    output_func(VncEvent::ClipboardRequest).await?;
+                }
+                clipboard::Message::Provide(text) => {
+                    output_func(VncEvent::Text(text)).await?;
+                }
+                // A peek asks us to re-announce what we hold. We never advertise the
+                // action, so a server sending one has gone past its own contract, and
+                // the notify it wants would say nothing new.
+                clipboard::Message::Peek | clipboard::Message::Ignored => {}
+            },
         }
     }
 }

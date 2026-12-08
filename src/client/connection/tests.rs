@@ -326,3 +326,45 @@ async fn server_name_survives_close_and_clone() {
         assert_eq!(clone.server_name(), name);
     }
 }
+
+#[tokio::test]
+async fn extended_clipboard_messages_become_events() {
+    let mut caps = (clipboard::flag::CAPS
+        | clipboard::flag::TEXT
+        | clipboard::flag::PROVIDE
+        | clipboard::flag::REQUEST)
+        .to_be_bytes()
+        .to_vec();
+    caps.extend_from_slice(&1024u32.to_be_bytes());
+    let mut bytes = Vec::new();
+    for body in [caps, clipboard::notify()] {
+        bytes.extend_from_slice(&[3, 0, 0, 0]);
+        bytes.extend_from_slice(&(-(body.len() as i32)).to_be_bytes());
+        bytes.extend_from_slice(&body);
+    }
+    let output = std::sync::Mutex::new(Vec::new());
+    let (_stop, mut stopped) = oneshot::channel();
+    let _ = asycn_vnc_read_loop(
+        &mut bytes.as_slice(),
+        &PixelFormat::rgba(),
+        &|event| {
+            output.lock().unwrap().push(event);
+            async { Ok(()) }
+        },
+        &mut stopped,
+        &[VncEncoding::ExtendedClipboardPseudo],
+        &AtomicU32::new(pack_screen((64, 64))),
+        &DesktopState::default(),
+    )
+    .await;
+    let output = output.into_inner().unwrap();
+    assert!(
+        matches!(&output[0], VncEvent::ClipboardCaps(caps)
+            if caps.takes_text() && caps.takes_provide() && caps.unsolicited_text() == 1024),
+        "{output:?}"
+    );
+    assert!(
+        matches!(output[1], VncEvent::ClipboardNotify { text: true }),
+        "{output:?}"
+    );
+}
