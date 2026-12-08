@@ -205,11 +205,74 @@ impl ServerMsg {
                 // +--------------+--------------+--------------+
                 let mut padding = [0; 3];
                 reader.read_exact(&mut padding).await?;
+                let len = reader.read_u32().await? as usize;
+                if len > crate::limits::MAX_COMPRESSED {
+                    // Skipping this would mean reading tens of megabytes to get back
+                    // to a message boundary; refusing says so immediately.
+                    return Err(VncError::General(format!(
+                        "server declared a {len}-byte clipboard payload"
+                    )));
+                }
+                // A length is not permission to allocate, and not a reason to end the
+                // session either: keep what could plausibly be text and read past the
+                // excess so the stream stays usable.
+                let keep = len.min(crate::limits::MAX_TEXT);
+                let mut text = vec![0; keep];
+                reader.read_exact(&mut text).await?;
+                let mut discard = len - keep;
+                let mut sink = [0u8; 4096];
+                while discard > 0 {
+                    let n = discard.min(sink.len());
+                    reader.read_exact(&mut sink[..n]).await?;
+                    discard -= n;
+                }
                 Ok(Self::ServerCutText(
-                    crate::limits::string(reader, crate::limits::MAX_TEXT).await?,
+                    String::from_utf8_lossy(&text).into_owned(),
                 ))
             }
             _ => Err(VncError::WrongServerMessage),
+        }
+    }
+}
+
+#[cfg(test)]
+mod server_cut_text_tests {
+    use super::*;
+
+    /// A `Bell`, as something recognisable to put after the message under test.
+    const NEXT_MESSAGE: [u8; 1] = [2];
+
+    #[tokio::test]
+    async fn cut_text_past_the_text_cap_is_clipped_but_still_consumed() {
+        // Too big to be clipboard text but small enough to skip, so the excess is
+        // read past rather than allocated -- and the next message has to line up.
+        let len = crate::limits::MAX_TEXT + 100;
+        let mut bytes = vec![3, 0, 0, 0];
+        bytes.extend_from_slice(&(len as u32).to_be_bytes());
+        bytes.extend(std::iter::repeat(b'x').take(len));
+        bytes.extend_from_slice(&NEXT_MESSAGE);
+
+        let mut input = bytes.as_slice();
+        match ServerMsg::read(&mut input).await {
+            Ok(ServerMsg::ServerCutText(text)) => assert_eq!(text.len(), crate::limits::MAX_TEXT),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            input, NEXT_MESSAGE,
+            "the skipped tail left the stream misaligned"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_implausible_cut_text_length_is_refused_before_allocating() {
+        // Past the skip limit there is no way back to a message boundary that does
+        // not mean reading tens of megabytes, so this one gives up deliberately.
+        let mut bytes = vec![3, 0, 0, 0];
+        bytes.extend_from_slice(&((crate::limits::MAX_COMPRESSED + 1) as u32).to_be_bytes());
+
+        match ServerMsg::read(&mut bytes.as_slice()).await {
+            Err(VncError::General(text)) => assert!(text.contains("clipboard"), "{text}"),
+            other => panic!("{other:?}"),
         }
     }
 }
