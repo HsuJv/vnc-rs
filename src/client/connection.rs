@@ -637,6 +637,9 @@ where
                         VncEncoding::LastRectPseudo => {
                             break;
                         }
+                        VncEncoding::Custom(_) => {
+                            return Err(VncError::InvalidImageData);
+                        }
                     }
                 }
                 for update in updates.into_updates() {
