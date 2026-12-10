@@ -4,19 +4,21 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// All supported vnc encodings
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i32)]
 pub enum VncEncoding {
-    Raw = 0,
-    CopyRect = 1,
-    // Rre = 2,
-    // Hextile = 5,
-    Tight = 7,
-    Trle = 15,
-    Zrle = 16,
-    CursorPseudo = -239,
-    DesktopSizePseudo = -223,
-    LastRectPseudo = -224,
-    ExtendedDesktopSizePseudo = -308,
+    Raw,
+    CopyRect,
+    Rre,
+    Hextile,
+    Tight,
+    Trle,
+    Zrle,
+    CursorPseudo,
+    DesktopSizePseudo,
+    LastRectPseudo,
+    ExtendedDesktopSizePseudo,
+    /// An encoding carried only in `SetEncodings` (for example TightVNC's
+    /// compression/quality level pseudo encodings).
+    Custom(i32),
 }
 
 impl From<u32> for VncEncoding {
@@ -30,6 +32,8 @@ impl VncEncoding {
         match num as i32 {
             0 => Ok(Self::Raw),
             1 => Ok(Self::CopyRect),
+            2 => Ok(Self::Rre),
+            5 => Ok(Self::Hextile),
             7 => Ok(Self::Tight),
             15 => Ok(Self::Trle),
             16 => Ok(Self::Zrle),
@@ -42,9 +46,29 @@ impl VncEncoding {
     }
 }
 
+impl VncEncoding {
+    /// The value written in `SetEncodings`.
+    pub fn wire(self) -> i32 {
+        match self {
+            Self::Raw => 0,
+            Self::CopyRect => 1,
+            Self::Rre => 2,
+            Self::Hextile => 5,
+            Self::Tight => 7,
+            Self::Trle => 15,
+            Self::Zrle => 16,
+            Self::CursorPseudo => -239,
+            Self::DesktopSizePseudo => -223,
+            Self::LastRectPseudo => -224,
+            Self::ExtendedDesktopSizePseudo => -308,
+            Self::Custom(value) => value,
+        }
+    }
+}
+
 impl From<VncEncoding> for u32 {
     fn from(e: VncEncoding) -> Self {
-        e as u32
+        e.wire() as u32
     }
 }
 
@@ -363,5 +387,18 @@ mod validation_tests {
         format.red_shift = 5;
         format.green_shift = 2;
         assert!(format.validate().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod custom_encoding_tests {
+    use super::*;
+
+    #[test]
+    fn custom_encoding_wire_values_are_signed() {
+        assert_eq!(VncEncoding::Raw.wire(), 0);
+        assert_eq!(VncEncoding::Custom(-32).wire(), -32);
+        assert_eq!(u32::from(VncEncoding::Custom(-32)), (-32_i32) as u32);
+        assert_eq!(u32::from(VncEncoding::Custom(-256)), (-256_i32) as u32);
     }
 }

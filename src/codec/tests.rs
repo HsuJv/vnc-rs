@@ -128,3 +128,117 @@ async fn tight_rejects_component_widths_its_filters_cannot_decode() {
         .await;
     assert!(matches!(result, Err(VncError::WrongPixelFormat)));
 }
+
+#[tokio::test]
+async fn rre_background_and_subrects_fill_pixels() {
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 2,
+    };
+    // bg, count=1, subrect colour, x=1, y=1, w=1, h=1
+    let bytes = [1, 2, 3, 255, 0, 1, 9, 9, 9, 255, 0, 1, 0, 1, 0, 1, 0, 1];
+    let output = Mutex::new(Vec::new());
+    RreDecoder::new()
+        .decode(
+            &PixelFormat::rgba(),
+            &rect,
+            &mut bytes.as_slice(),
+            &|event| {
+                output.lock().unwrap().push(event);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .unwrap();
+    let expected = vec![1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255, 9, 9, 9, 255];
+    assert!(
+        matches!(&output.into_inner().unwrap()[0], VncEvent::RawImage(_, pixels) if pixels == &expected)
+    );
+}
+
+#[tokio::test]
+async fn hextile_solid_and_raw_tiles_fill_pixels() {
+    let solid_rect = Rect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 2,
+    };
+    // bg + fg + one 1x1 subrect at the top-left
+    let solid = [14, 1, 2, 3, 255, 9, 9, 9, 255, 1, 0, 0];
+    let output = Mutex::new(Vec::new());
+    HextileDecoder::new()
+        .decode(
+            &PixelFormat::rgba(),
+            &solid_rect,
+            &mut solid.as_slice(),
+            &|event| {
+                output.lock().unwrap().push(event);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .unwrap();
+    let expected = vec![9, 9, 9, 255, 1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 255];
+    assert!(
+        matches!(&output.into_inner().unwrap()[0], VncEvent::RawImage(_, pixels) if pixels == &expected)
+    );
+
+    let raw_rect = Rect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 1,
+    };
+    let raw = [1, 7, 7, 7, 255, 8, 8, 8, 255];
+    let output = Mutex::new(Vec::new());
+    HextileDecoder::new()
+        .decode(
+            &PixelFormat::rgba(),
+            &raw_rect,
+            &mut raw.as_slice(),
+            &|event| {
+                output.lock().unwrap().push(event);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .unwrap();
+    let expected = vec![7, 7, 7, 255, 8, 8, 8, 255];
+    assert!(
+        matches!(&output.into_inner().unwrap()[0], VncEvent::RawImage(_, pixels) if pixels == &expected)
+    );
+}
+
+#[tokio::test]
+async fn rre_and_hextile_reject_out_of_bounds_subrects() {
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 2,
+    };
+    let rre = [1, 2, 3, 255, 0, 1, 9, 9, 9, 255, 0, 1, 0, 1, 0, 2, 0, 1];
+    let result = RreDecoder::new()
+        .decode(
+            &PixelFormat::rgba(),
+            &rect,
+            &mut rre.as_slice(),
+            &|_| async { Ok(()) },
+        )
+        .await;
+    assert!(matches!(result, Err(VncError::InvalidImageData)));
+
+    let hextile = [14, 1, 2, 3, 255, 9, 9, 9, 255, 1, 0xff, 0xff];
+    let result = HextileDecoder::new()
+        .decode(
+            &PixelFormat::rgba(),
+            &rect,
+            &mut hextile.as_slice(),
+            &|_| async { Ok(()) },
+        )
+        .await;
+    assert!(matches!(result, Err(VncError::InvalidImageData)));
+}
