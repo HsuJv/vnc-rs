@@ -8,8 +8,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 pub enum VncEncoding {
     Raw = 0,
     CopyRect = 1,
-    // Rre = 2,
-    // Hextile = 5,
+    Rre = 2,
+    Hextile = 5,
     Tight = 7,
     Trle = 15,
     Zrle = 16,
@@ -30,6 +30,8 @@ impl VncEncoding {
         match num as i32 {
             0 => Ok(Self::Raw),
             1 => Ok(Self::CopyRect),
+            2 => Ok(Self::Rre),
+            5 => Ok(Self::Hextile),
             7 => Ok(Self::Tight),
             15 => Ok(Self::Trle),
             16 => Ok(Self::Zrle),

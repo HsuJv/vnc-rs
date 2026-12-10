@@ -517,6 +517,8 @@ where
     let mut zrle_decoder = codec::ZrleDecoder::new();
     let mut tight_decoder = codec::TightDecoder::new();
     let mut trle_decoder = codec::TrleDecoder::new();
+    let mut rre_decoder = codec::RreDecoder::new();
+    let mut hextile_decoder = codec::HextileDecoder::new();
     let mut cursor = codec::CursorDecoder::new();
     let mut screen = unpack_screen(shared_screen.load(Ordering::Acquire));
 
@@ -568,6 +570,16 @@ where
                             src_rect.y = source_y;
                             crate::limits::rectangle(&src_rect, screen)?;
                             output_func(VncEvent::Copy(rect.rect, src_rect)).await?;
+                        }
+                        VncEncoding::Rre => {
+                            rre_decoder
+                                .decode(pf, &rect.rect, stream, output_func)
+                                .await?;
+                        }
+                        VncEncoding::Hextile => {
+                            hextile_decoder
+                                .decode(pf, &rect.rect, stream, output_func)
+                                .await?;
                         }
                         VncEncoding::Tight => {
                             tight_decoder
