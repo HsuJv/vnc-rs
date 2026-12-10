@@ -658,6 +658,9 @@ where
             ServerMsg::ServerCutText(text) => {
                 output_func(VncEvent::Text(text)).await?;
             }
+            ServerMsg::ExtendedCutText(data) => {
+                output_func(VncEvent::ExtendedClipboard(data)).await?;
+            }
             ServerMsg::Extension(kind) => {
                 let Some(handler) = extension.as_mut() else {
                     return Err(VncError::WrongServerMessage);
