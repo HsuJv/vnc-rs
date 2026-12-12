@@ -379,7 +379,6 @@ impl Decoder {
         let mut row_0 = vec![0_u16; row_len];
         let mut row_1 = vec![0_u16; row_len];
         let max = [format.red_max, format.green_max, format.blue_max];
-        let shift = [format.red_shift, format.green_shift, format.blue_shift];
         let mut sp = 0;
         let mut dp = 0;
 
@@ -392,7 +391,7 @@ impl Decoder {
             let mut x = 3;
             while x < row_len {
                 let rgb = &data[sp..sp + 3];
-                let mut color = 0;
+                let mut color = [0_u8; 3];
                 for index in 0..3 {
                     let d = prev_row[index + x] as i32 + this_row[index + x - 3] as i32
                         - prev_row[index + x - 3] as i32;
@@ -404,9 +403,10 @@ impl Decoder {
                         d as u16
                     };
                     this_row[index + x] = (converted + rgb[index] as u16) & max[index];
-                    color |= (this_row[x + index] as u32 & max[index] as u32) << shift[index];
+                    // Every channel is 8 bits wide here (checked in `decode`).
+                    color[index] = this_row[x + index] as u8;
                 }
-                image[dp..dp + 4].copy_from_slice(&color.to_le_bytes());
+                image[dp..dp + 4].copy_from_slice(&self.to_true_color(format, &color));
                 dp += 4;
                 sp += 3;
                 x += 3;
@@ -445,13 +445,18 @@ impl Decoder {
         Ok(data)
     }
 
+    /// Expand a 3-byte TPIXEL (always red, green, blue) into a pixel of the
+    /// negotiated format, in its byte order, with an opaque alpha lane.
     fn to_true_color(&self, format: &PixelFormat, color: &[u8]) -> [u8; 4] {
         let alpha = 255;
-        // always rgb
-        (((color[0] as u32 & format.red_max as u32) << format.red_shift)
+        let pixel = ((color[0] as u32 & format.red_max as u32) << format.red_shift)
             | ((color[1] as u32 & format.green_max as u32) << format.green_shift)
             | ((color[2] as u32 & format.blue_max as u32) << format.blue_shift)
-            | ((alpha as u32) << self.alpha_shift))
-            .to_le_bytes()
+            | ((alpha as u32) << self.alpha_shift);
+        if format.big_endian_flag != 0 {
+            pixel.to_be_bytes()
+        } else {
+            pixel.to_le_bytes()
+        }
     }
 }

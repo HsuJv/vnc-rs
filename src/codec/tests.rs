@@ -128,3 +128,73 @@ async fn tight_rejects_component_widths_its_filters_cannot_decode() {
         .await;
     assert!(matches!(result, Err(VncError::WrongPixelFormat)));
 }
+
+async fn decode_tight(format: &PixelFormat, rect: Rect, bytes: Vec<u8>) -> Vec<u8> {
+    let output = Mutex::new(Vec::new());
+    TightDecoder::new()
+        .decode(format, &rect, &mut bytes.as_slice(), &|event| {
+            output.lock().unwrap().push(event);
+            async { Ok(()) }
+        })
+        .await
+        .unwrap();
+    match output.into_inner().unwrap().remove(0) {
+        VncEvent::RawImage(_, pixels) => pixels,
+        other => panic!("expected a RawImage, got {other:?}"),
+    }
+}
+
+fn row(width: u16, height: u16) -> Rect {
+    Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    }
+}
+
+#[tokio::test]
+async fn tight_gradient_sets_an_opaque_alpha_lane() {
+    // Two pixels: the first is predicted as 0, the second from the first.
+    let bytes = vec![0x40, 2, 1, 2, 3, 1, 1, 1];
+    let pixels = decode_tight(&PixelFormat::rgba(), row(2, 1), bytes).await;
+    assert_eq!(pixels, vec![1, 2, 3, 255, 2, 3, 4, 255]);
+
+    // A second row is predicted from the row above.
+    let bytes = vec![0x40, 2, 10, 20, 30, 1, 2, 3];
+    let pixels = decode_tight(&PixelFormat::rgba(), row(1, 2), bytes).await;
+    assert_eq!(pixels, vec![10, 20, 30, 255, 11, 22, 33, 255]);
+}
+
+#[tokio::test]
+async fn tight_pixels_follow_the_negotiated_byte_order() {
+    let mut big_endian = PixelFormat::rgba();
+    big_endian.big_endian_flag = 1;
+    for (bytes, expected) in [
+        // fill
+        (vec![0x80, 1, 2, 3], vec![255, 3, 2, 1, 255, 3, 2, 1]),
+        // copy
+        (vec![0, 1, 2, 3, 4, 5, 6], vec![255, 3, 2, 1, 255, 6, 5, 4]),
+        // palette
+        (
+            vec![0x40, 1, 1, 1, 2, 3, 4, 5, 6, 0x40],
+            vec![255, 3, 2, 1, 255, 6, 5, 4],
+        ),
+        // gradient
+        (
+            vec![0x40, 2, 1, 2, 3, 1, 1, 1],
+            vec![255, 3, 2, 1, 255, 4, 3, 2],
+        ),
+    ] {
+        assert_eq!(decode_tight(&big_endian, row(2, 1), bytes).await, expected);
+    }
+
+    // Big-endian BGRA puts red in the lowest byte of the pixel value.
+    let mut bgra = PixelFormat::bgra();
+    bgra.big_endian_flag = 1;
+    let pixels = decode_tight(&bgra, row(1, 1), vec![0x80, 1, 2, 3]).await;
+    let value = u32::from_be_bytes(pixels.try_into().unwrap());
+    assert_eq!((value >> bgra.red_shift) & 0xff, 1);
+    assert_eq!((value >> bgra.green_shift) & 0xff, 2);
+    assert_eq!((value >> bgra.blue_shift) & 0xff, 3);
+}
