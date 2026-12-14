@@ -111,6 +111,34 @@ where
                         }
                     }
 
+                    // VeNCrypt goes first when the caller configured it and the
+                    // server offers it, since it is the option that encrypts.
+                    #[cfg(all(feature = "vencrypt", not(target_arch = "wasm32")))]
+                    if let Some(config) = connector.vencrypt.take() {
+                        if security_types.contains(&SecurityType::VeNCrypt) {
+                            SecurityType::write(&SecurityType::VeNCrypt, &mut connector.stream)
+                                .await?;
+                            let password = match connector.auth_methond.take() {
+                                Some(credential) => Some(credential.await?),
+                                None => None,
+                            };
+                            let client = super::vencrypt::connect(
+                                connector.stream,
+                                &config,
+                                password,
+                                connector.rfb_version,
+                                super::vencrypt::ClientInit {
+                                    shared: connector.allow_shared,
+                                    pixel_format: connector.pixel_format,
+                                    encodings: connector.encodings,
+                                },
+                            )
+                            .await?;
+                            info!("VeNCrypt auth done, client connected");
+                            return Ok(VncState::Connected(client));
+                        }
+                    }
+
                     if security_types.contains(&SecurityType::None) {
                         match connector.rfb_version {
                             VncVersion::RFB33 => {
@@ -230,6 +258,8 @@ where
     stream: S,
     auth_methond: Option<F>,
     ard: Option<ArdCredentials>,
+    #[cfg(all(feature = "vencrypt", not(target_arch = "wasm32")))]
+    vencrypt: Option<super::vencrypt::VencryptConfig>,
     rfb_version: VncVersion,
     allow_shared: bool,
     pixel_format: Option<PixelFormat>,
@@ -273,6 +303,8 @@ where
             stream,
             auth_methond: None,
             ard: None,
+            #[cfg(all(feature = "vencrypt", not(target_arch = "wasm32")))]
+            vencrypt: None,
             allow_shared: true,
             rfb_version: VncVersion::RFB38,
             pixel_format: None,
@@ -321,6 +353,42 @@ where
     ///
     pub fn set_auth_method(mut self, auth_callback: F) -> Self {
         self.auth_methond = Some(auth_callback);
+        self
+    }
+
+    /// Enable VeNCrypt (RFB security type 19).
+    ///
+    /// When the server offers VeNCrypt it is chosen ahead of the other
+    /// security types, and the session runs over TLS for the X509 sub-types.
+    /// A server that does not offer it is handled as before.
+    ///
+    /// ```no_run
+    /// use std::sync::Arc;
+    /// use tokio::net::TcpStream;
+    /// use vnc::rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
+    /// use vnc::{VencryptConfig, VncConnector, VncEncoding, VncError};
+    ///
+    /// # async fn connect(roots: RootCertStore) -> Result<(), VncError> {
+    /// // Build the TLS config with the crypto provider your application uses.
+    /// let tls = ClientConfig::builder()
+    ///     .with_root_certificates(roots)
+    ///     .with_no_client_auth();
+    /// let name = ServerName::try_from("vnc.example.com").unwrap();
+    /// let tcp = TcpStream::connect("vnc.example.com:5900").await?;
+    /// let vnc = VncConnector::new(tcp)
+    ///     .set_vencrypt(VencryptConfig::new(Arc::new(tls), name).username("user"))
+    ///     .set_auth_method(async move { Ok("password".to_string()) })
+    ///     .add_encoding(VncEncoding::Raw)
+    ///     .build()?
+    ///     .try_start()
+    ///     .await?
+    ///     .finish()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[cfg(all(feature = "vencrypt", not(target_arch = "wasm32")))]
+    pub fn set_vencrypt(mut self, config: super::vencrypt::VencryptConfig) -> Self {
+        self.vencrypt = Some(config);
         self
     }
 
