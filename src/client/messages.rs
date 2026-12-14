@@ -1,6 +1,19 @@
 use crate::{PixelFormat, Rect, VncEncoding, VncError};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+/// Decode the text of a `ServerCutText` message.
+///
+/// RFC 6143 specifies ISO 8859-1 (Latin-1), but many servers send UTF-8 instead.
+/// A payload that is valid UTF-8 is taken as UTF-8; anything else is decoded as
+/// Latin-1, where every byte is the code point of the same value, so no
+/// character is lost or replaced.
+fn decode_cut_text(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(err) => err.into_bytes().into_iter().map(char::from).collect(),
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum ClientMsg {
     SetPixelFormat(PixelFormat),
@@ -205,11 +218,52 @@ impl ServerMsg {
                 // +--------------+--------------+--------------+
                 let mut padding = [0; 3];
                 reader.read_exact(&mut padding).await?;
-                Ok(Self::ServerCutText(
-                    crate::limits::string(reader, crate::limits::MAX_TEXT).await?,
-                ))
+                let text = crate::limits::bytes(reader, crate::limits::MAX_TEXT).await?;
+                Ok(Self::ServerCutText(decode_cut_text(text)))
             }
             _ => Err(VncError::WrongServerMessage),
         }
+    }
+}
+
+#[cfg(test)]
+mod cut_text_tests {
+    use super::{decode_cut_text, ServerMsg};
+
+    fn server_cut_text(text: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![3, 0, 0, 0];
+        bytes.extend_from_slice(&(text.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(text);
+        bytes
+    }
+
+    #[test]
+    fn latin1_bytes_that_are_not_utf8_keep_their_characters() {
+        // "café" in Latin-1: a lone 0xE9 is not valid UTF-8.
+        assert_eq!(decode_cut_text(vec![b'c', b'a', b'f', 0xE9]), "café");
+        assert_eq!(decode_cut_text(vec![0xA0, 0xFF]), "\u{a0}\u{ff}");
+    }
+
+    #[test]
+    fn valid_utf8_is_kept() {
+        assert_eq!(
+            decode_cut_text("日本 café".as_bytes().to_vec()),
+            "日本 café"
+        );
+        assert_eq!(decode_cut_text(b"plain".to_vec()), "plain");
+    }
+
+    #[tokio::test]
+    async fn server_cut_text_is_decoded_as_latin1() {
+        let bytes = server_cut_text(&[b'n', 0xE4, b'h']);
+        let msg = ServerMsg::read(&mut bytes.as_slice()).await.unwrap();
+        assert!(matches!(msg, ServerMsg::ServerCutText(text) if text == "näh"));
+    }
+
+    #[tokio::test]
+    async fn server_cut_text_in_utf8_is_decoded_as_utf8() {
+        let bytes = server_cut_text("näh €".as_bytes());
+        let msg = ServerMsg::read(&mut bytes.as_slice()).await.unwrap();
+        assert!(matches!(msg, ServerMsg::ServerCutText(text) if text == "näh €"));
     }
 }

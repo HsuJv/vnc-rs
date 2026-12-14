@@ -79,7 +79,8 @@ pub enum VncEvent {
     Bell,
     /// Will be generated everytime the vncserver's clipboarded get updated
     ///
-    /// Note that only Latin-1 character set is allowed
+    /// The protocol specifies Latin-1. Text that is valid UTF-8 is decoded as
+    /// UTF-8, since many servers send that instead; anything else as Latin-1.
     ///
     /// According to [RFC6143](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.6.4)
     ///
