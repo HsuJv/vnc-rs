@@ -33,6 +33,10 @@ pub enum VncError {
     IoError(#[from] std::io::Error),
     #[error("VNC Error with message: {0}")]
     General(String),
+    #[error("VeNCrypt negotiation failed: {0}")]
+    Vencrypt(String),
+    #[error("TLS handshake failed: {0}")]
+    Tls(String),
 }
 
 impl<T> From<tokio::sync::mpsc::error::SendError<T>> for VncError {

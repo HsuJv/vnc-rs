@@ -215,10 +215,15 @@ pub mod error;
 pub mod event;
 pub use desktop::*;
 
+#[cfg(all(feature = "vencrypt", not(target_arch = "wasm32")))]
+pub use client::VencryptConfig;
 pub use client::VncClient;
 pub use client::VncConnector;
 pub use config::*;
 pub use error::*;
 pub use event::*;
+/// The rustls version [`VencryptConfig`] expects its `ClientConfig` from.
+#[cfg(all(feature = "vencrypt", not(target_arch = "wasm32")))]
+pub use tokio_rustls::rustls;
 
 mod limits;
