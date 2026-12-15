@@ -1,7 +1,7 @@
 //! Apple Remote Desktop (ARD / RFB security type 30) probe.
 //!
 //! Usage:
-//!   ard_probe <host[:port]> [--connect <username> <password>] [-v|-vv]
+//!   ard_probe <host[:port]> [--connect <username> --password-stdin] [-v|-vv]
 //!
 //! Without `--connect` this only performs the version exchange and prints the
 //! security types the server offers, which tells whether type 30 (ARD) is
@@ -14,17 +14,18 @@ use anyhow::{bail, Context, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tracing::Level;
-use vnc::{VncConnector, VncEncoding, VncError, VncEvent};
+use vnc::{PixelFormat, VncConnector, VncEncoding, VncError, VncEvent};
 
 const APPLE_VERSION: &[u8; 12] = b"RFB 003.889\n";
 const DEFAULT_PORT: u16 = 5900;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: ard_probe <host[:port]> [--connect <username> <password>] [-v|-vv]\n\
+        "usage: ard_probe <host[:port]> [--connect <username> --password-stdin] [-v|-vv]\n\
          \n\
            (no --connect)  print the server version and offered security types\n\
            --connect       run the full ARD connection and wait for a first frame\n\
+           --password-stdin read the password from stdin, not the process arguments\n\
            -v / -vv        debug / trace logging"
     );
     std::process::exit(2)
@@ -58,7 +59,13 @@ async fn main() -> Result<()> {
     let connect = match positional.get(1).map(String::as_str) {
         None => None,
         Some("--connect") => match (positional.get(2), positional.get(3)) {
-            (Some(username), Some(password)) => Some((username.clone(), password.clone())),
+            (Some(username), Some(password)) if password == "--password-stdin" => {
+                Some((username.clone(), read_password(std::io::stdin().lock())?))
+            }
+            (Some(username), Some(password)) => {
+                eprintln!("warning: command-line passwords are visible to other processes; prefer --password-stdin");
+                Some((username.clone(), password.clone()))
+            }
             _ => usage(),
         },
         Some(_) => usage(),
@@ -73,6 +80,24 @@ async fn main() -> Result<()> {
         Some((username, password)) => connect_with_ard(&address, &username, &password).await,
         None => probe_security_types(&address).await,
     }
+}
+
+fn read_password(mut input: impl std::io::BufRead) -> Result<String> {
+    let mut password = String::new();
+    if input
+        .read_line(&mut password)
+        .context("cannot read password")?
+        == 0
+    {
+        bail!("no password supplied on stdin");
+    }
+    if password.ends_with('\n') {
+        password.pop();
+        if password.ends_with('\r') {
+            password.pop();
+        }
+    }
+    Ok(password)
 }
 
 fn security_type_name(security_type: u8) -> &'static str {
@@ -138,7 +163,9 @@ async fn probe_security_types(address: &str) -> Result<()> {
         .join(", ");
     println!("offered security types: {described}");
     if types.contains(&30) {
-        println!("=> type 30 (Apple ARD) is available; retry with --connect <username> <password>");
+        println!(
+            "=> type 30 (Apple ARD) is available; retry with --connect <username> --password-stdin"
+        );
     } else {
         println!("=> type 30 (Apple ARD) is NOT offered by this server");
     }
@@ -159,6 +186,7 @@ async fn connect_with_ard(address: &str, username: &str, password: &str) -> Resu
         .add_encoding(VncEncoding::CopyRect)
         .add_encoding(VncEncoding::Raw)
         .allow_shared(true)
+        .set_pixel_format(PixelFormat::bgra())
         .build()?
         .try_start()
         .await;
@@ -170,8 +198,8 @@ async fn connect_with_ard(address: &str, username: &str, password: &str) -> Resu
         Err(VncError::NoPassword) => {
             bail!("the server does not offer Apple ARD (type 30); it wants VNC authentication instead")
         }
-        Err(VncError::ArdAuthFailed(reason)) => {
-            bail!("ARD authentication failed: {reason}")
+        Err(VncError::WrongPassword) => {
+            bail!("ARD authentication failed: credentials rejected")
         }
         Err(e) => return Err(e.into()),
     };
@@ -201,7 +229,7 @@ async fn connect_with_ard(address: &str, username: &str, password: &str) -> Resu
     match first_frame {
         Ok(Ok(())) => {
             println!(
-                "success: ARD login bypassed the login window and got a frame in {:?}",
+                "success: ARD login and first frame received in {:?}",
                 started.elapsed()
             );
             vnc.close().await?;
@@ -215,5 +243,19 @@ async fn connect_with_ard(address: &str, username: &str, password: &str) -> Resu
             let _ = vnc.close().await;
             bail!("timed out waiting for the first frame")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stdin_password_preserves_spaces_and_only_removes_the_line_ending() {
+        for input in [" p ass \n", " p ass \r\n", " p ass "] {
+            assert_eq!(read_password(input.as_bytes()).unwrap(), " p ass ");
+        }
+        assert_eq!(read_password("\n".as_bytes()).unwrap(), "");
+        assert!(read_password("".as_bytes()).is_err());
     }
 }
