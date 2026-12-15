@@ -82,12 +82,9 @@ where
                             if let AuthResult::Failed = result {
                                 // In 3.8 the server appends a reason string; it may
                                 // also just close the connection instead.
-                                let reason = crate::limits::string(
-                                    &mut connector.stream,
-                                    crate::limits::MAX_NAME,
-                                )
-                                .await
-                                .unwrap_or_else(|_| "connection closed".to_owned());
+                                let reason = read_failure_reason(&mut connector.stream)
+                                    .await
+                                    .unwrap_or_else(|_| "connection closed".to_owned());
                                 return Err(VncError::ArdAuthFailed(reason));
                             }
                             info!("Apple ARD auth done, client connected");
@@ -135,11 +132,7 @@ where
                                 let result = connector.stream.read_u32().await?.try_into()?;
                                 if let AuthResult::Failed = result {
                                     return Err(VncError::General(
-                                        crate::limits::string(
-                                            &mut connector.stream,
-                                            crate::limits::MAX_NAME,
-                                        )
-                                        .await?,
+                                        read_failure_reason(&mut connector.stream).await?,
                                     ));
                                 }
                             }
@@ -187,11 +180,7 @@ where
                                 // error message before closing the connection.
                                 return Err(VncError::WrongPassword);
                             } else {
-                                let err_msg = crate::limits::string(
-                                    &mut connector.stream,
-                                    crate::limits::MAX_NAME,
-                                )
-                                .await?;
+                                let err_msg = read_failure_reason(&mut connector.stream).await?;
                                 return Err(VncError::General(err_msg));
                             }
                         }
@@ -220,6 +209,19 @@ where
         } else {
             Err(VncError::ConnectError)
         }
+    }
+}
+
+async fn read_failure_reason<S>(stream: &mut S) -> Result<String, VncError>
+where
+    S: AsyncRead + Unpin,
+{
+    match crate::limits::string(stream, crate::limits::MAX_NAME).await {
+        Ok(reason) => Ok(reason),
+        Err(VncError::IoError(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
+            Ok("connection closed".to_owned())
+        }
+        Err(err) => Err(err),
     }
 }
 
@@ -428,5 +430,32 @@ where
             format.validate()?;
         }
         Ok(VncState::Handshake(self))
+    }
+}
+
+#[cfg(test)]
+mod failure_reason_tests {
+    use tokio::io::{AsyncWriteExt, duplex};
+
+    #[tokio::test]
+    async fn read_failure_reason_treats_immediate_and_truncated_eof_as_connection_closed() {
+        let (mut client_stream, mut server) = duplex(64);
+        server.shutdown().await.unwrap();
+        drop(server);
+        assert_eq!(
+            super::read_failure_reason(&mut client_stream).await.unwrap(),
+            "connection closed"
+        );
+
+        let (mut client_stream, mut server) = duplex(64);
+        tokio::spawn(async move {
+            server.write_all(&5u32.to_be_bytes()).await.unwrap();
+            server.write_all(b"ab").await.unwrap();
+            let _ = server.shutdown().await;
+        });
+        assert_eq!(
+            super::read_failure_reason(&mut client_stream).await.unwrap(),
+            "connection closed"
+        );
     }
 }

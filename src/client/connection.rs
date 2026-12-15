@@ -439,11 +439,13 @@ where
     ))
     .await?;
 
-    let pixel_format = PixelFormat::read(stream).await?;
     if pf.is_none() {
+        let pixel_format = PixelFormat::read(stream).await?;
         output_func(VncEvent::SetPixelFormat(pixel_format)).await?;
         let _ = pf.insert(pixel_format);
     } else {
+        let mut raw_pf = [0_u8; 16];
+        stream.read_exact(&mut raw_pf).await?;
         send_our_pf = true;
     }
 

@@ -116,10 +116,7 @@ impl TryFrom<u32> for AuthResult {
     fn try_from(num: u32) -> Result<Self, Self::Error> {
         match num {
             0 => Ok(Self::Ok),
-            1 => Ok(Self::Failed),
-            _ => Err(VncError::General(format!(
-                "Unknown authentication result: {num}"
-            ))),
+            _ => Ok(Self::Failed),
         }
     }
 }
@@ -196,8 +193,7 @@ mod tests {
             let result = auth.finish(&mut client).await;
             match status {
                 0 => assert!(matches!(result, Ok(AuthResult::Ok))),
-                1 => assert!(matches!(result, Ok(AuthResult::Failed))),
-                _ => assert!(matches!(result, Err(VncError::General(_)))),
+                _ => assert!(matches!(result, Ok(AuthResult::Failed))),
             }
         }
     }

@@ -400,3 +400,52 @@ async fn extension_handler_reads_claimed_messages_and_writes_raw() {
     server_task.await.unwrap();
     client.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn custom_pixel_format_skips_server_pixel_format_validation() {
+    let (mut client_stream, mut server) = duplex(256);
+    let server_task = tokio::spawn(async move {
+        let mut init = Vec::new();
+        init.extend_from_slice(&800u16.to_be_bytes());
+        init.extend_from_slice(&600u16.to_be_bytes());
+        // Unusual/all-zero server PIXEL_FORMAT that PixelFormat::validate() would reject.
+        init.extend_from_slice(&[0u8; 16]);
+        let name = b"custom-pf";
+        init.extend_from_slice(&(name.len() as u32).to_be_bytes());
+        init.extend_from_slice(name);
+        server.write_all(&init).await.unwrap();
+        server
+    });
+
+    let custom_pf = crate::PixelFormat::rgba();
+    let mut pf = Some(custom_pf);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (server_name, resolution) = super::read_server_init(&mut client_stream, &mut pf, &|event| {
+        let tx = tx.clone();
+        async move {
+            let _ = tx.send(event);
+            Ok(())
+        }
+    })
+    .await
+    .unwrap();
+    let _server = server_task.await.unwrap();
+
+    assert!(pf.is_some());
+    assert_eq!(resolution, (800, 600));
+    assert_eq!(server_name, "custom-pf");
+    assert!(matches!(
+        rx.recv().await.unwrap(),
+        VncEvent::SetResolution(screen) if (screen.width, screen.height) == (800, 600)
+    ));
+    assert!(rx.try_recv().is_err());
+
+    let mut server = _server;
+    let mut set_pf_packet = [0u8; 20];
+    tokio::io::AsyncReadExt::read_exact(&mut server, &mut set_pf_packet)
+        .await
+        .unwrap();
+    assert_eq!(set_pf_packet[0], 0);
+    assert_eq!(set_pf_packet[4], custom_pf.bits_per_pixel);
+    assert_eq!(set_pf_packet[5], custom_pf.depth);
+}
