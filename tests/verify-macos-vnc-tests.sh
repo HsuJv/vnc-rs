@@ -32,7 +32,7 @@ timeout() {
                     ssh-malformed) printf 'not a macOS version\n'; return 0 ;;
                 esac
             fi
-            printf '15.2\n24C101\n'
+            printf '15.2\n24C101\narm64\n'
             ;;
         45s)
             shift 2
@@ -101,6 +101,9 @@ for MODE in success not-observed probe-failure raw-failure encoding-failure ssh-
     esac
     full_logs=("$log_dir"/full-*.log)
     result_logs=("$log_dir"/result-*.log)
+    if [[ "$MODE" != ssh-* ]]; then
+        grep -q 'macOS 15.2 (build 24C101, arm64, Apple silicon)' "${result_logs[0]}"
+    fi
     if [[ "$status" != "$expected_status" ||
         $(grep -c ': PASS' <<< "$output") != "$passes" ||
         "$output" == *'fake test password'* ||

@@ -155,11 +155,17 @@ for index in "${!hosts[@]}"; do
             -o PreferredAuthentications=password \
             -o NumberOfPasswordPrompts=1 \
             -- "$username@$ssh_host" \
-            'sw_vers -productVersion && sw_vers -buildVersion'); then
+            'sw_vers -productVersion && sw_vers -buildVersion && uname -m'); then
         mapfile -t macos_info <<< "$ssh_output"
-        if (( ${#macos_info[@]} == 2 )) &&
-            [[ "${macos_info[0]}" =~ ^[0-9]+(\.[0-9]+)+$ && "${macos_info[1]}" =~ ^[[:alnum:]]+$ ]]; then
-            versions+=("$label: macOS ${macos_info[0]} (build ${macos_info[1]})")
+        if (( ${#macos_info[@]} == 3 )) &&
+            [[ "${macos_info[0]}" =~ ^[0-9]+(\.[0-9]+)+$ && "${macos_info[1]}" =~ ^[[:alnum:]]+$ &&
+                "${macos_info[2]}" =~ ^[[:alnum:]_]+$ ]]; then
+            case "${macos_info[2]}" in
+                arm64) cpu='arm64, Apple silicon' ;;
+                x86_64) cpu='x86_64, Intel' ;;
+                *) cpu=${macos_info[2]} ;;
+            esac
+            versions+=("$label: macOS ${macos_info[0]} (build ${macos_info[1]}, $cpu)")
             printf '%s\n' "${versions[-1]}"
         else
             printf 'Unexpected SSH sw_vers response; version unknown. Continuing VNC tests.\n' >&2

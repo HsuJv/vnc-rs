@@ -142,7 +142,7 @@ to 45 seconds.
 The host-list path is relative to the calling directory, or absolute.
 
 The helper also uses the shared username/password over SSH to collect
-`sw_vers -productVersion` and `sw_vers -buildVersion`. The password goes to
+the macOS version and build (`sw_vers`) and the CPU architecture (`uname -m`: `arm64` is Apple silicon, `x86_64` is Intel). The password goes to
 `sshpass` through stdin, never through arguments, environment variables or files.
 Enable Remote Login for the account on each Mac. SSH host-key checking is
 disabled for these version lookups because the connection is only used to
