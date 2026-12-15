@@ -9,6 +9,7 @@ pub(super) enum ClientMsg {
     KeyEvent(u32, bool),
     PointerEvent(u16, u16, u8),
     ClientCutText(String),
+    Raw(Vec<u8>),
     #[cfg(not(target_arch = "wasm32"))]
     SetDesktopSize(crate::DesktopLayout),
 }
@@ -139,6 +140,10 @@ impl ClientMsg {
                 writer.write_all(&payload).await?;
                 Ok(())
             }
+            ClientMsg::Raw(payload) => {
+                writer.write_all(&payload).await?;
+                Ok(())
+            }
         }
     }
 }
@@ -149,6 +154,8 @@ pub(super) enum ServerMsg {
     // SetColorMapEntries,
     Bell,
     ServerCutText(String),
+    ExtendedCutText(Vec<u8>),
+    Extension(u8),
 }
 
 impl ServerMsg {
@@ -194,22 +201,69 @@ impl ServerMsg {
                 Ok(ServerMsg::Bell)
             }
             3 => {
-                // ServerCutText
-                // +--------------+--------------+--------------+
-                // | No. of bytes | Type [Value] | Description  |
-                // +--------------+--------------+--------------+
-                // | 1            | U8 [3]       | message-type |
-                // | 3            |              | padding      |
-                // | 4            | U32          | length       |
-                // | length       | U8 array     | text         |
-                // +--------------+--------------+--------------+
+                // ServerCutText, or an Extended Clipboard message whose
+                // signed length is negative.
                 let mut padding = [0; 3];
                 reader.read_exact(&mut padding).await?;
-                Ok(Self::ServerCutText(
-                    crate::limits::string(reader, crate::limits::MAX_TEXT).await?,
-                ))
+                let raw_length = reader.read_u32().await?;
+                if raw_length & 0x8000_0000 != 0 {
+                    let length = (raw_length as i32).unsigned_abs() as usize;
+                    if length < 4 {
+                        return Err(VncError::General(
+                            "extended clipboard message shorter than flags".into(),
+                        ));
+                    }
+                    if length > crate::limits::MAX_TEXT {
+                        return Err(VncError::General(
+                            "extended clipboard exceeds size limit".into(),
+                        ));
+                    }
+                    let mut data = vec![0_u8; length];
+                    reader.read_exact(&mut data).await?;
+                    Ok(Self::ExtendedCutText(data))
+                } else {
+                    let length = raw_length as usize;
+                    if length > crate::limits::MAX_TEXT {
+                        return Err(VncError::General(
+                            "clipboard text exceeds size limit".into(),
+                        ));
+                    }
+                    let mut data = vec![0_u8; length];
+                    reader.read_exact(&mut data).await?;
+                    Ok(Self::ServerCutText(
+                        String::from_utf8_lossy(&data).into_owned(),
+                    ))
+                }
             }
-            _ => Err(VncError::WrongServerMessage),
+            other => Ok(Self::Extension(other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod extended_clipboard_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn extended_cut_text_reads_negative_length() {
+        let mut bytes = vec![3_u8, 0, 0, 0];
+        let payload = [0x08_u8, 0, 0, 1];
+        bytes.extend_from_slice(&(-(payload.len() as i32)).to_be_bytes());
+        bytes.extend_from_slice(&payload);
+        match ServerMsg::read(&mut bytes.as_slice()).await.unwrap() {
+            ServerMsg::ExtendedCutText(data) => assert_eq!(data, payload),
+            _ => panic!("expected extended cut text"),
+        }
+    }
+
+    #[tokio::test]
+    async fn plain_cut_text_still_works() {
+        let mut bytes = vec![3_u8, 0, 0, 0];
+        bytes.extend_from_slice(&5_u32.to_be_bytes());
+        bytes.extend_from_slice(b"hello");
+        match ServerMsg::read(&mut bytes.as_slice()).await.unwrap() {
+            ServerMsg::ServerCutText(text) => assert_eq!(text, "hello"),
+            _ => panic!("expected plain cut text"),
         }
     }
 }

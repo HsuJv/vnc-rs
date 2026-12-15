@@ -201,7 +201,7 @@ async fn failures_finish_without_waiting_for_server_eof() {
                     server.write_all(&[0; 16]).await.unwrap();
                 }
                 server.write_u32(status).await.unwrap();
-                if status == 1 && version == VncVersion::RFB38 {
+                if version == VncVersion::RFB38 {
                     server.write_u32(6).await.unwrap();
                     server.write_all(b"denied").await.unwrap();
                 }
@@ -217,10 +217,10 @@ async fn failures_finish_without_waiting_for_server_eof() {
                 )
                 .await
                 .expect("authentication waited for EOF");
-                if status == 1 && version != VncVersion::RFB38 {
+                if version != VncVersion::RFB38 {
                     assert!(matches!(result, Err(VncError::WrongPassword)));
                 } else {
-                    assert!(matches!(result, Err(VncError::General(_))));
+                    assert!(matches!(result, Err(VncError::General(ref msg)) if msg == "denied"));
                 }
                 // No ClientInit byte may be sent after authentication fails.
                 let mut sent = Vec::new();
