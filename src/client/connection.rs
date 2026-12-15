@@ -606,9 +606,11 @@ where
                             .await?;
                         }
                         VncEncoding::LastRectPseudo => {
+                            trace!(decoded_encoding = rect.encoding as i32, "Decoded rectangle");
                             break;
                         }
                     }
+                    trace!(decoded_encoding = rect.encoding as i32, "Decoded rectangle");
                 }
                 for update in updates.into_updates() {
                     if let Some(layout) = &update.layout {

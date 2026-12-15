@@ -116,6 +116,73 @@ success: ARD login and first frame received in ...
 Getting a first frame means ARD login succeeded and the pixel channel works,
 which is the core objective.
 
+#### Non-invasive encoding matrix
+
+The batch helper builds the probe once and prompts once for the shared account
+name and hidden password. It opens a separate session for each encoding on each
+host: Raw, CopyRect, Tight, TRLE, ZRLE, Cursor, DesktopSize, LastRect and
+ExtendedDesktopSize. RRE and Hextile are not implemented.
+
+Create a **local, untracked** host-list file with one hostname/IP per line
+(optionally with a port). Blank lines and lines beginning with `#` are ignored.
+Do not commit private hostnames, credentials, or test output. The helper writes
+`full-YYYYMMDD-HHMMSS.log` (the complete sanitized transcript) and
+`result-YYYYMMDD-HHMMSS.log` (the version and encoding summary) in the calling
+directory. A numeric suffix is added if multiple runs begin in the same second.
+Hosts are shown as `host-1`, `host-2`, and so on in both logs and on the
+console. These log files are ignored by Git.
+
+```bash
+bash tests/verify-macos-vnc.sh /path/to/your/hosts.txt
+```
+
+Run the helper from the repository root. It requires Bash 4+, Cargo, the example build dependencies,
+GNU `timeout` from coreutils, OpenSSH and `sshpass`. Each VNC invocation is bounded
+to 45 seconds.
+The host-list path is relative to the calling directory, or absolute.
+
+The helper also uses the shared username/password over SSH to collect
+`sw_vers -productVersion` and `sw_vers -buildVersion`. The password goes to
+`sshpass` through stdin, never through arguments, environment variables or files.
+Enable Remote Login for the account on each Mac. SSH host-key checking is
+disabled for these version lookups because the connection is only used to
+collect metadata; VNC coverage continues regardless of SSH failures.
+SSH uses the configured port (22 by default), not any VNC port in the host list.
+Each lookup is bounded to 15 seconds and one password attempt. Unavailable SSH
+or an unexpected `sw_vers` response is reported as an **UNKNOWN** version without
+preventing the VNC tests.
+
+The probe requests one encoding at a time, with Raw fallback. It observes wire
+encoding IDs through the decoder's structured trace events, **not** through
+`RawImage` events (compressed encodings also produce those). Incremental refresh
+requests allow naturally occurring activity to arrive; the helper sends no
+keyboard/mouse input, clipboard changes, or desktop-resize commands.
+
+- **PASS:** an image was received and the requested wire encoding was processed.
+- **NOT OBSERVED:** an image arrived, but the requested encoding was not observed
+  within 10 seconds. This is neither a pass nor proof that the server does not
+  support it. CopyRect and pseudo-encodings often need desktop activity, and
+  servers can always choose Raw instead.
+- **FAIL:** authentication, connection, decoding, or first-image timeout failed.
+  If the Raw baseline fails, remaining encodings for that host are not run,
+  avoiding repeated login attempts with potentially incorrect credentials.
+
+Exit status is `0` for complete success, `1` for failures, or `3` for incomplete
+coverage or unknown OS versions without failures. Ctrl-C stops the run with exit
+status `130`; the full log retains output captured before interruption. A matching
+rectangle is a smoke test, not coverage of every compression sub-mode, a
+sustained session, or visual correctness.
+
+To run one case directly, append `--encoding zrle` to the authenticated command
+above. `ard_probe --list-encodings` prints every accepted encoding name.
+
+Offline checks (no Mac credentials or network targets needed):
+
+```bash
+cargo test --manifest-path example/Cargo.toml --bin ard_probe
+bash tests/verify-macos-vnc-tests.sh
+```
+
 ### 3.3 Wrong password: the failure path
 
 ```bash
