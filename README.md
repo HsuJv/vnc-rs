@@ -1,5 +1,8 @@
 # vnc-rs
 
+> [!IMPORTANT]
+> **License migration notice:** This project plans to adopt the [MIT + No Capture License (MITNC-1.1)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) for code that we have the right to relicense. Previously released versions and existing third-party contributions retain their original licenses and copyright. Contributors who have concerns about the migration or wish to clarify the licensing of their contributions may open an issue.
+
 [![Build](https://github.com/HsuJv/vnc-rs/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/HsuJv/vnc-rs/actions/workflows/build.yml)
 [![API Docs](https://docs.rs/vnc-rs/badge.svg)](https://docs.rs/vnc-rs/latest/vnc)
 [![LICENSE](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE-MIT)
