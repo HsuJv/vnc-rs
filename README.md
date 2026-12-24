@@ -239,7 +239,7 @@ impl CanvasUtils {
 
 ## License
 
-The current project is distributed under the [MIT + No Capture License (MITNC-1.1)](LICENSE) for code the maintainer has the right to relicense. Existing third-party contributions retain their original [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) license grants and copyright notices; those licenses continue to apply to previously released versions. The retained licenses are not alternative project-wide licenses for new MITNC-licensed code.
+The current project is distributed under the [MIT + No Capture License (MITNC-1.1)](LICENSE) for code the maintainer has the right to relicense. Existing third-party contributions retain their original license grants and copyright notices as documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); previously released versions remain under their original terms. Those notices are not alternative project-wide licenses for new MITNC-licensed code.
 
 ## Contribution
 

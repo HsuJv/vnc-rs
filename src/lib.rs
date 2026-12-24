@@ -195,8 +195,8 @@
 //! This project is distributed under the MIT + No Capture License (MITNC-1.1)
 //! for code the maintainer has the right to relicense. Existing third-party
 //! contributions retain their original MIT or Apache-2.0 license grants and
-//! copyright notices. See the repository's LICENSE, LICENSE-MIT, and
-//! LICENSE-APACHE files and README for details.
+//! copyright notices. See the repository's LICENSE, THIRD_PARTY_NOTICES.md,
+//! and README for details.
 //!
 //! ## Contribution
 //!
