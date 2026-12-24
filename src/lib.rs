@@ -192,20 +192,16 @@
 //!
 //! ## License
 //!
-//! Licensed under either of
-//!
-//!  * Apache License, Version 2.0
-//!    ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
-//!  * MIT license
-//!    ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
-//!
-//! at your option.
+//! This project is distributed under the MIT + No Capture License (MITNC-1.1)
+//! for code the maintainer has the right to relicense. Existing third-party
+//! contributions retain their original MIT or Apache-2.0 license grants and
+//! copyright notices. See the repository's LICENSE, LICENSE-MIT, and
+//! LICENSE-APACHE files and README for details.
 //!
 //! ## Contribution
 //!
-//! Unless you explicitly state otherwise, any contribution intentionally submitted
-//! for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
-//! dual licensed as above, without any additional terms or conditions.
+//! Unless explicitly agreed otherwise, new contributions after this migration
+//! are licensed under MITNC-1.1. Existing contributions are not relicensed.
 
 pub mod client;
 mod codec;

@@ -1,12 +1,11 @@
 # vnc-rs
 
 > [!IMPORTANT]
-> **License migration notice:** This project plans to adopt the [MIT + No Capture License (MITNC-1.1)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE) for code that we have the right to relicense. Previously released versions and existing third-party contributions retain their original licenses and copyright. Contributors who have concerns about the migration or wish to clarify the licensing of their contributions may open an issue.
+> **License migration notice:** This project has adopted the [MIT + No Capture License (MITNC-1.1)](LICENSE) for code that the maintainer has the right to relicense. Previously released versions and existing third-party contributions retain their original licenses and copyright. Contributors who have concerns about the migration or wish to clarify the licensing of their contributions may open an issue.
 
 [![Build](https://github.com/HsuJv/vnc-rs/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/HsuJv/vnc-rs/actions/workflows/build.yml)
 [![API Docs](https://docs.rs/vnc-rs/badge.svg)](https://docs.rs/vnc-rs/latest/vnc)
-[![LICENSE](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE-MIT)
-[![LICENSE](https://img.shields.io/badge/license-Apache-blue.svg)](LICENSE-APACHE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 
 ## Description
 
@@ -240,20 +239,11 @@ impl CanvasUtils {
 
 ## License
 
-Licensed under either of
-
- * Apache License, Version 2.0
-   ([LICENSE-APACHE](LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
- * MIT license
-   ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
-
-at your option.
+The current project is distributed under the [MIT + No Capture License (MITNC-1.1)](LICENSE) for code the maintainer has the right to relicense. Existing third-party contributions retain their original [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) license grants and copyright notices; those licenses continue to apply to previously released versions. The retained licenses are not alternative project-wide licenses for new MITNC-licensed code.
 
 ## Contribution
 
-Unless you explicitly state otherwise, any contribution intentionally submitted
-for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
-dual licensed as above, without any additional terms or conditions.
+Unless explicitly agreed otherwise, contributions submitted for inclusion after this migration are licensed under MITNC-1.1. Existing contributions are not relicensed by this notice.
 
 ## Negotiated desktop resizing
 

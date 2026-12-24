@@ -8,7 +8,7 @@ authors = [
     "Djamel TORCHE <djamel.torche@gmail.com>",
     "Peter Rekdal Khan-Sunde <peter.sunde@gmail.com>",
 ]
-license = "MIT OR Apache-2.0"
+license-file = "LICENSE"
 readme = "README.md"
 repository = "https://github.com/HsuJv/vnc-rs"
 homepage = "https://github.com/HsuJv/vnc-rs"
